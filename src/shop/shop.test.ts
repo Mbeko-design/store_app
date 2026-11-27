@@ -5,6 +5,7 @@ import {
   cartCount,
   cartStockConflict,
   cartTotal,
+  discountForReturnedQuantity,
   lowStockRows,
   PAYMENT_LABEL,
   receiptTotal,
@@ -12,6 +13,7 @@ import {
   receiptsInRange,
   recentShopInvoices,
   returnableQuantity,
+  returnableQuantityForReceipt,
   salesProfit,
   salesAfterSupplierPayments,
   supplierPaymentsTotal,
@@ -212,6 +214,71 @@ describe("receipt totals & aggregates", () => {
     expect(soldItems([sold], [returned])[0]).toMatchObject({ qty: 2, revenuePiastres: 200_00 });
     expect(returnableQuantity("a", [sold], [returned])).toBe(2);
     expect(returnableQuantity("b", [sold], [])).toBe(0);
+  });
+
+  it("allocates receipt discounts to returns and deducts only the returned item's actual profit", () => {
+    const discounted = {
+      ...receipt("r1", [["a", 2, 100]]),
+      subtotalPiastres: 20_000,
+      discountPiastres: 2000,
+      totalPiastres: 18_000,
+      lines: [{
+        productId: "a",
+        barcode: "BCa",
+        name: "منتج a",
+        pricePiastres: 10_000,
+        costPiastres: 6000,
+        qty: 2,
+      }],
+    };
+    const firstDiscount = discountForReturnedQuantity(discounted, "a", 0, 1);
+    const nextDiscount = discountForReturnedQuantity(discounted, "a", 1, 1);
+    const returned = {
+      ...saleReturn("return1", [["a", 1, 100, 60]]),
+      receiptId: discounted.id,
+      totalPiastres: 9000,
+      lines: [{
+        productId: "a",
+        barcode: "BCa",
+        name: "منتج a",
+        pricePiastres: 10_000,
+        costPiastres: 6000,
+        qty: 1,
+        discountPiastres: firstDiscount,
+      }],
+    };
+
+    expect(firstDiscount).toBe(1000);
+    expect(nextDiscount).toBe(1000);
+    expect(salesTotal([discounted], [returned])).toBe(9000);
+    expect(salesProfit([discounted], [], [returned]).profitPiastres).toBe(3000);
+    expect(soldItems([discounted], [returned])[0]).toMatchObject({
+      qty: 1,
+      revenuePiastres: 9000,
+    });
+  });
+
+  it("distributes indivisible discount piastres predictably across partial returns", () => {
+    const discounted = {
+      ...receipt("r1", [["a", 3, 1]]),
+      discountPiastres: 2,
+      totalPiastres: 1,
+    };
+
+    expect(discountForReturnedQuantity(discounted, "a", 0, 1)).toBe(1);
+    expect(discountForReturnedQuantity(discounted, "a", 1, 1)).toBe(1);
+    expect(discountForReturnedQuantity(discounted, "a", 2, 1)).toBe(0);
+  });
+
+  it("limits a return to the selected source receipt while accounting for legacy unlinked returns globally", () => {
+    const first = receipt("r1", [["a", 3, 100]]);
+    const second = receipt("r2", [["a", 2, 100]]);
+    const linked = { ...saleReturn("return1", [["a", 1, 100]]), receiptId: first.id };
+    const legacy = saleReturn("return2", [["a", 1, 100]]);
+
+    expect(returnableQuantityForReceipt(first.id, "a", [first, second], [linked, legacy])).toBe(2);
+    expect(returnableQuantityForReceipt(second.id, "a", [first, second], [linked, legacy])).toBe(2);
+    expect(returnableQuantityForReceipt("missing", "a", [first, second], [linked, legacy])).toBe(0);
   });
 
   it("shows sale invoices and return invoices together in newest-first order", () => {

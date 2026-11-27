@@ -2,7 +2,7 @@ import { isWithin } from "../utils/dates";
 import type { PaymentMethod, Product, Receipt, ReceiptLine, SaleReturn, SupplierInvoice } from "./types";
 
 /**
- * Sales/report math — derived from append-only receipts and return records.
+ * Sales/report math — derived from saved receipts and return records.
  * UI receives these results and never contains aggregation formulas.
  */
 
@@ -42,6 +42,88 @@ export function returnableQuantity(productId: string, receipts: Receipt[], retur
     0,
   );
   return Math.max(0, sold - returned);
+}
+
+export function returnableQuantityForReceipt(
+  receiptId: string,
+  productId: string,
+  receipts: Receipt[],
+  returns: SaleReturn[],
+): number {
+  const receipt = receipts.find((item) => item.id === receiptId);
+  if (!receipt) return 0;
+  const sold = receipt.lines.reduce(
+    (sum, line) => sum + (line.productId === productId ? line.qty : 0),
+    0,
+  );
+  const returnedForReceipt = returns
+    .filter((record) => record.receiptId === receiptId)
+    .reduce(
+      (sum, record) => sum + record.lines.reduce(
+        (lineSum, line) => lineSum + (line.productId === productId ? line.qty : 0),
+        0,
+      ),
+      0,
+    );
+  return Math.min(Math.max(0, sold - returnedForReceipt), returnableQuantity(productId, receipts, returns));
+}
+
+export function discountForReturnedQuantity(
+  receipt: Receipt,
+  productId: string,
+  alreadyReturnedQty: number,
+  returningQty: number,
+): number {
+  if (!Number.isSafeInteger(alreadyReturnedQty) || alreadyReturnedQty < 0 ||
+      !Number.isSafeInteger(returningQty) || returningQty < 0) {
+    throw new Error("invalid_return_qty");
+  }
+  const lineIndex = receipt.lines.findIndex((line) => line.productId === productId);
+  if (lineIndex < 0) throw new Error("product_not_in_source_receipt");
+
+  const lineTotals = receipt.lines.map((line) => line.pricePiastres * line.qty);
+  const subtotal = lineTotals.reduce((sum, value) => sum + value, 0);
+  if (!Number.isSafeInteger(subtotal)) throw new Error("invalid_receipt_total");
+  const discount = receipt.discountPiastres ?? Math.max(0, subtotal - receipt.totalPiastres);
+  if (!Number.isSafeInteger(discount) || discount < 0 || discount > subtotal) {
+    throw new Error("invalid_discount");
+  }
+  const line = receipt.lines[lineIndex];
+  if (!line) throw new Error("product_not_in_source_receipt");
+  if (!Number.isSafeInteger(alreadyReturnedQty + returningQty) ||
+      alreadyReturnedQty + returningQty > line.qty) {
+    throw new Error("return_qty_exceeded");
+  }
+  if (line.qty <= 0) throw new Error("return_qty_exceeded");
+  if (discount === 0 || subtotal === 0 || returningQty === 0) return 0;
+
+  const discountBigInt = BigInt(discount);
+  const subtotalBigInt = BigInt(subtotal);
+  const shares = lineTotals.map((lineTotal, index) => {
+    const numerator = discountBigInt * BigInt(lineTotal);
+    return {
+      index,
+      share: numerator / subtotalBigInt,
+      remainder: numerator % subtotalBigInt,
+    };
+  });
+  let undistributed = discountBigInt - shares.reduce((sum, share) => sum + share.share, 0n);
+  const rankedShares = [...shares].sort((a, b) =>
+    a.remainder === b.remainder ? a.index - b.index : a.remainder > b.remainder ? -1 : 1,
+  );
+  for (const share of rankedShares) {
+    if (undistributed === 0n) break;
+    share.share += 1n;
+    undistributed -= 1n;
+  }
+
+  const lineShare = shares[lineIndex];
+  if (!lineShare) throw new Error("invalid_discount");
+  const lineDiscount = Number(lineShare.share);
+  const discountPerUnit = Math.floor(lineDiscount / line.qty);
+  const extraDiscountedUnits = lineDiscount % line.qty;
+  const discountForPrefix = (qty: number) => discountPerUnit * qty + Math.min(qty, extraDiscountedUnits);
+  return discountForPrefix(alreadyReturnedQty + returningQty) - discountForPrefix(alreadyReturnedQty);
 }
 
 export function returnsTotal(returns: SaleReturn[]): number {
@@ -145,7 +227,7 @@ export function salesProfit(receipts: Receipt[], products: Product[], returns: S
         uncostedLineCount += 1;
         continue;
       }
-      profitPiastres -= (line.pricePiastres - line.costPiastres) * line.qty;
+      profitPiastres -= (line.pricePiastres - line.costPiastres) * line.qty - (line.discountPiastres ?? 0);
     }
   }
 
@@ -193,7 +275,8 @@ export function soldItems(receipts: Receipt[], returns: SaleReturn[] = []): Sold
         byId.set(l.productId, row);
       }
       row.qty += l.qty;
-      row.revenuePiastres += l.pricePiastres * l.qty;
+      row.revenuePiastres +=
+        l.pricePiastres * l.qty - discountForReturnedQuantity(r, l.productId, 0, l.qty);
       row.receiptIds.add(r.id);
     }
   }
@@ -213,7 +296,7 @@ export function soldItems(receipts: Receipt[], returns: SaleReturn[] = []): Sold
         byId.set(line.productId, row);
       }
       row.qty -= line.qty;
-      row.revenuePiastres -= line.pricePiastres * line.qty;
+      row.revenuePiastres -= line.pricePiastres * line.qty - (line.discountPiastres ?? 0);
     }
   }
   return [...byId.values()]

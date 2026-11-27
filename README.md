@@ -46,7 +46,7 @@ encrypted cloud backup uses Vercel Functions/Blob and Google Drive.
 | 10 | المنتجات (Products) | `/shop/products` | register by **barcode scan**, edit name/price, stock shortcuts, search |
 | 11 | نقطة البيع (POS) | `/shop/pos` | scan products or coupons → cart → save receipt; unknown product barcode opens registration |
 | 12 | المخزون (Inventory) | `/shop/inventory` | stock levels, stock-in (إدخال), physical count (جرد), low/out filters |
-| 13 | المبيعات (Sales) | `/shop/sales` | receipts (expandable lines), net sales and sold-items report, period/payment filters |
+| 13 | المبيعات (Sales) | `/shop/sales` | editable receipts, notes, net sales and sold-items report, period/payment filters |
 | 14 | المصروفات الشخصية (Expenses) | `/shop/expenses` | Fouad/Saad/shop expenses and supply-fund contributions, included in profit |
 | 15 | كوبونات الخصم (Coupons) | `/shop/coupons` | generate unique one-use discount barcodes and print framed A4 sheets |
 | 16 | المرتجعات (Returns) | `/shop/returns` | scan/search sold products, partial returns, return history and date/payment filters |
@@ -182,9 +182,12 @@ and its own pure module (`src/shop/`). Shop activity **never touches** the Vodaf
 - **Personal expenses:** the shop expenses tab records spending for Fouad, Saad, or the shop, plus
   support added to the supply fund. The profit summary subtracts all expenses and adds fund support;
   it can be negative. These entries are included in app backups.
-- **Returns:** search by product name/barcode and return part of the quantity previously sold.
-  Returned stock is added back to inventory and its value is deducted from net sales at the
-  product's current selling price. The return quantity cannot exceed the remaining sold quantity.
+- **Returns:** select the original sale receipt, then return only its remaining item quantities.
+  Without an existing receipt the return is cancelled and no sales/profit deduction is recorded.
+  The refund includes the original receipt discount allocated across its items, reduces net sales,
+  and removes the returned item's corresponding profit from profit reports. Returned stock is added
+  back to inventory using the sale-time price/cost snapshot. Legacy returns created before receipt
+  selection remain unchanged in existing reports.
 - **Receipt printing:** print the saved invoice from POS or expand an invoice in Sales and
   reprint it. The receipt is formatted for 80 mm thermal rolls; choose the Xprinter and 80 mm
   paper in the browser print dialog (the exact paper option depends on its installed driver).
@@ -202,9 +205,10 @@ stock = Σ(stock-in) + Σ(returns) + Σ(corrections, signed) − Σ(sales)
 
 ### Receipts
 
-- Append-only, **sequential numbers** (`settings.receiptSeq`), lines snapshot name/price/barcode
-  and wholesale cost at sale time; an optional fixed discount amount or coupon is recorded with the
-  pre-discount subtotal and final total, all in integer piastres.
+- **Sequential numbers** (`settings.receiptSeq`); lines snapshot name/price/barcode and wholesale
+  cost at sale time. Receipts can be edited from Sales; edits update stock moves and reports, keep
+  the original receipt number/time, and cannot reduce a product quantity below linked returns.
+  Discounts remain unchanged by edits. Each document may include a 500-character note.
 - Stock is re-checked **inside the save transaction** (UI checks are UX only) — an over-stock
   scan can never write a receipt.
 - Sold-items report = aggregation over receipts (`soldItems`), filterable by period and
@@ -348,7 +352,7 @@ token; reconnect Google Drive afterward.
 6. **Theme/language:** light theme and Arabic only for now.
 7. **The `فلوس`-doesn't-affect-balance rule** and the meter equation were confirmed for v1; both
    are isolated in `src/accounting/` so a rule change is a one-file change (plus tests).
-8. **Shop v1:** receipts are append-only (no delete — fix stock via جرد); profit is gross and
+8. **Shop v1:** receipts can be edited but not deleted (fix inventory via جرد); profit is gross and
    estimated when legacy cost snapshots are unavailable; product barcode is immutable after
    registration; shop data is never synced to the money ledger. Coupons are redeemable only by this
    app's POS and are not integrated with either external shop's cash register.

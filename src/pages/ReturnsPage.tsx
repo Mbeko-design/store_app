@@ -9,14 +9,23 @@ import { LoadingBlock, SkeletonList } from "../components/Skeleton";
 import { useToast } from "../components/Toast";
 import { useLoading } from "../hooks/useData";
 import { useShopView } from "../hooks/useShop";
-import { PAYMENT_LABEL, returnableQuantity, returnsInRange, todayRange, type PaymentMethod, type Product, type SaleReturn } from "../shop";
+import {
+  PAYMENT_LABEL,
+  discountForReturnedQuantity,
+  returnableQuantityForReceipt,
+  returnsInRange,
+  todayRange,
+  type PaymentMethod,
+  type ReceiptLine,
+  type SaleReturn,
+} from "../shop";
 import { saveReturn } from "../services/returnsService";
 import { localMonthRange } from "../utils/dates";
 import { formatDateTime, formatEgp } from "../utils/format";
 
 type Period = "today" | "month" | "custom" | "all";
 type MethodFilter = "all" | PaymentMethod;
-type DraftLine = { product: Product; qty: number };
+type DraftLine = { line: ReceiptLine; qty: number };
 
 const PERIODS: Array<{ id: Period; label: string }> = [
   { id: "today", label: "اليوم" },
@@ -64,25 +73,45 @@ export function ReturnsPage() {
   const [methodFilter, setMethodFilter] = useState<MethodFilter>("all");
   const [fromDate, setFromDate] = useState(() => dateInputValue(new Date()));
   const [toDate, setToDate] = useState(() => dateInputValue(new Date()));
+  const [receiptId, setReceiptId] = useState("");
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | undefined>();
   const [method, setMethod] = useState<PaymentMethod>("cash");
+  const [note, setNote] = useState("");
   const [draft, setDraft] = useState<DraftLine[]>([]);
   const [saving, setSaving] = useState(false);
 
+  const sourceReceipt = view?.receipts.find((receipt) => receipt.id === receiptId);
   const remainingFor = (productId: string) =>
-    returnableQuantity(productId, view?.receipts ?? [], view?.returns ?? []);
+    sourceReceipt
+      ? returnableQuantityForReceipt(sourceReceipt.id, productId, view?.receipts ?? [], view?.returns ?? [])
+      : 0;
+  const discountForDraftLine = (productId: string, qty: number) => {
+    if (!sourceReceipt) return 0;
+    const alreadyReturnedQty = (view?.returns ?? [])
+      .filter((record) => record.receiptId === sourceReceipt.id)
+      .reduce(
+        (sum, record) => sum + record.lines.reduce(
+          (lineSum, line) => lineSum + (line.productId === productId ? line.qty : 0),
+          0,
+        ),
+        0,
+      );
+    return discountForReturnedQuantity(sourceReceipt, productId, alreadyReturnedQty, qty);
+  };
+  const returnLineTotal = (line: ReceiptLine, qty: number) =>
+    line.pricePiastres * qty - discountForDraftLine(line.productId, qty);
 
   const searchResults = useMemo(() => {
     const value = query.trim().toLocaleLowerCase();
-    if (!value || !view) return [];
-    return view.products
-      .filter((product) =>
-        (product.name.toLocaleLowerCase().includes(value) || product.barcode.toLocaleLowerCase().startsWith(value)) &&
-        remainingFor(product.id) > (draft.find((line) => line.product.id === product.id)?.qty ?? 0),
+    if (!value || !sourceReceipt) return [];
+    return sourceReceipt.lines
+      .filter((line) =>
+        (line.name.toLocaleLowerCase().includes(value) || line.barcode.toLocaleLowerCase().startsWith(value)) &&
+        remainingFor(line.productId) > (draft.find((item) => item.line.productId === line.productId)?.qty ?? 0),
       )
       .slice(0, 8);
-  }, [query, view, draft]);
+  }, [query, sourceReceipt, view, draft]);
 
   const visibleReturns = useMemo(() => {
     if (!view) return [];
@@ -90,48 +119,56 @@ export function ReturnsPage() {
     return methodFilter === "all" ? filtered : filtered.filter((record) => record.paymentMethod === methodFilter);
   }, [view, period, fromDate, toDate, methodFilter]);
 
-  const total = draft.reduce((sum, line) => sum + line.product.pricePiastres * line.qty, 0);
+  const total = draft.reduce((sum, item) => sum + returnLineTotal(item.line, item.qty), 0);
   const chipCls = (active: boolean) =>
     `h-9 rounded-md px-4 text-sm font-bold transition-colors ${active ? "bg-brand text-white" : "text-ink-2 hover:bg-page"}`;
 
-  const addProduct = (product: Product) => {
-    setError(undefined);
-    const currentQty = draft.find((line) => line.product.id === product.id)?.qty ?? 0;
-    if (currentQty >= remainingFor(product.id)) {
-      setError(`لا يمكن إرجاع كمية أكبر من المباعة للصنف «${product.name}»`);
+  const addLine = (line: ReceiptLine) => {
+    if (!sourceReceipt) {
+      setError("اختر فاتورة البيع الأصلية أولًا");
       return;
     }
-    const existing = draft.find((line) => line.product.id === product.id);
+    setError(undefined);
+    const currentQty = draft.find((item) => item.line.productId === line.productId)?.qty ?? 0;
+    if (currentQty >= remainingFor(line.productId)) {
+      setError(`لا يمكن إرجاع كمية أكبر من المتبقية في الفاتورة للصنف «${line.name}»`);
+      return;
+    }
+    const existing = draft.find((item) => item.line.productId === line.productId);
     setDraft(existing
-      ? draft.map((line) => line.product.id === product.id ? { ...line, qty: line.qty + 1 } : line)
-      : [...draft, { product, qty: 1 }]);
+      ? draft.map((item) => item.line.productId === line.productId ? { ...item, qty: item.qty + 1 } : item)
+      : [...draft, { line, qty: 1 }]);
     setQuery("");
     requestAnimationFrame(() => scanRef.current?.focus());
   };
 
   const onScan = (value: string) => {
     const normalized = value.trim().toLocaleLowerCase();
-    const exact = view?.products.find((product) => product.barcode.toLocaleLowerCase() === normalized);
-    if (exact) {
-      addProduct(exact);
+    if (!sourceReceipt) {
+      setError("اختر فاتورة البيع الأصلية أولًا؛ لا يمكن تسجيل مرتجع دونها");
       return;
     }
-    const exactName = searchResults.find((product) => product.name.toLocaleLowerCase() === normalized);
+    const exact = sourceReceipt.lines.find((line) => line.barcode.toLocaleLowerCase() === normalized);
+    if (exact) {
+      addLine(exact);
+      return;
+    }
+    const exactName = searchResults.find((line) => line.name.toLocaleLowerCase() === normalized);
     if (exactName) {
-      addProduct(exactName);
+      addLine(exactName);
       return;
     }
     if (!searchResults.length) setError("لا يوجد صنف قابل للإرجاع بهذا الاسم أو الباركود");
   };
 
-  const updateQty = (product: Product, raw: string) => {
+  const updateQty = (line: ReceiptLine, raw: string) => {
     const qty = Number(raw);
-    if (!Number.isSafeInteger(qty) || qty < 1 || qty > remainingFor(product.id)) {
-      setError(`الكمية يجب أن تكون من 1 إلى ${remainingFor(product.id)} للصنف «${product.name}»`);
+    if (!Number.isSafeInteger(qty) || qty < 1 || qty > remainingFor(line.productId)) {
+      setError(`الكمية يجب أن تكون من 1 إلى ${remainingFor(line.productId)} للصنف «${line.name}»`);
       return;
     }
     setError(undefined);
-    setDraft((current) => current.map((line) => line.product.id === product.id ? { ...line, qty } : line));
+    setDraft((current) => current.map((item) => item.line.productId === line.productId ? { ...item, qty } : item));
   };
 
   const submit = async () => {
@@ -140,17 +177,24 @@ export function ReturnsPage() {
     setError(undefined);
     try {
       const record = await saveReturn({
-        lines: draft.map(({ product, qty }) => ({ productId: product.id, qty })),
+        receiptId: sourceReceipt?.id ?? "",
+        lines: draft.map(({ line, qty }) => ({ productId: line.productId, qty })),
         paymentMethod: method,
+        note,
       });
       setDraft([]);
+      setNote("");
       toast.success(`تم تسجيل المرتجع رقم ${record.number} بإجمالي ${formatEgp(record.totalPiastres)}`);
     } catch (reason) {
       const code = reason instanceof Error ? reason.message : "";
       if (code === "return_qty_exceeded") {
-        setError("الكمية المرتجعة تجاوزت الكمية المباعة بعد احتساب المرتجعات السابقة. راجع الكمية وحاول مجددًا.");
-      } else if (code === "product_missing") {
-        setError("أحد المنتجات لم يعد موجودًا. حدّث الصفحة ثم حاول مجددًا.");
+        setError("الكمية المرتجعة تجاوزت الكمية المتبقية في فاتورة البيع بعد المرتجعات السابقة.");
+      } else if (code === "source_receipt_missing") {
+        setError("فاتورة البيع الأصلية غير موجودة؛ أُلغي المرتجع ولم يتغير إجمالي المبيعات.");
+      } else if (code === "product_not_in_source_receipt") {
+        setError("الصنف غير موجود في فاتورة البيع المختارة؛ أُلغي المرتجع.");
+      } else if (code === "invalid_note") {
+        setError("الملاحظة يجب ألا تتجاوز 500 حرف.");
       } else {
         toast.error("تعذر حفظ المرتجع");
       }
@@ -174,62 +218,104 @@ export function ReturnsPage() {
       <section aria-labelledby="return-entry-heading" className="space-y-4 rounded-lg border border-line bg-card p-4 shadow-card">
         <div>
           <h2 id="return-entry-heading" className="text-lg font-extrabold">تسجيل مرتجع</h2>
-          <p className="mt-1 text-sm text-ink-3">ابحث بالاسم أو امسح الباركود. يُستخدم سعر المنتج الحالي ويُعاد الصنف للمخزون.</p>
+          <p className="mt-1 text-sm text-ink-3">
+            اختر فاتورة البيع أولًا؛ قيمة المرتجع بعد توزيع الخصم تُخصم من صافي المبيعات، ويُخصم هامش ربح الصنف المرتجع من الأرباح.
+          </p>
         </div>
-        <BarcodeInput
-          id="return-product"
-          value={query}
-          onValueChange={(value) => { setQuery(value); setError(undefined); }}
-          onScan={onScan}
-          clearOnScan={false}
-          inputRef={scanRef}
-          autoFocus
-          label="المنتج"
-          placeholder="امسح الباركود أو ابحث بالاسم/أول أرقام الباركود…"
-          error={error}
-        />
-        {searchResults.length > 0 && (
-          <ul className="divide-y divide-line overflow-hidden rounded-md border border-line" aria-label="نتائج المنتجات القابلة للإرجاع">
-            {searchResults.map((product) => (
-              <li key={product.id}>
-                <button type="button" onClick={() => addProduct(product)} className="flex min-h-14 w-full items-center gap-3 px-3 py-2 text-start hover:bg-page">
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-bold">{product.name}</span>
-                    <span dir="ltr" className="block text-start font-mono text-xs text-ink-3">{product.barcode}</span>
-                  </span>
-                  <span className="text-end text-xs text-ink-2">
-                    <span className="block">متبقي للإرجاع: {remainingFor(product.id)}</span>
-                    <span className="bidi">{formatEgp(product.pricePiastres)} للقطعة</span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+        {view.receipts.length === 0 ? (
+          <EmptyState icon="receipt" title="لا توجد فواتير بيع" description="لا يمكن تسجيل مرتجع دون اختيار فاتورة بيع أصلية." />
+        ) : (
+          <div>
+            <label htmlFor="source-receipt" className="mb-2 block text-sm font-bold text-ink-2">فاتورة البيع الأصلية</label>
+            <select
+              id="source-receipt"
+              value={receiptId}
+              onChange={(event) => {
+                setReceiptId(event.target.value);
+                setDraft([]);
+                setQuery("");
+                setNote("");
+                setError(undefined);
+              }}
+              className="h-11 w-full rounded-md border border-line bg-card px-3 text-base text-ink sm:max-w-xl"
+            >
+              <option value="">اختر فاتورة بيع</option>
+              {view.receipts.map((receipt) => (
+                <option key={receipt.id} value={receipt.id}>
+                  فاتورة #{receipt.number} · {formatDateTime(receipt.createdAtIso)} · {formatEgp(receipt.totalPiastres)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {sourceReceipt && (
+          <>
+            <BarcodeInput
+              id="return-product"
+              value={query}
+              onValueChange={(value) => { setQuery(value); setError(undefined); }}
+              onScan={onScan}
+              clearOnScan={false}
+              inputRef={scanRef}
+              autoFocus
+              label="صنف من الفاتورة"
+              placeholder="امسح باركود الصنف أو ابحث باسمه…"
+              error={error}
+            />
+            {searchResults.length > 0 && (
+              <ul className="divide-y divide-line overflow-hidden rounded-md border border-line" aria-label="أصناف الفاتورة القابلة للإرجاع">
+                {searchResults.map((line) => (
+                  <li key={line.productId}>
+                    <button type="button" onClick={() => addLine(line)} className="flex min-h-14 w-full items-center gap-3 px-3 py-2 text-start hover:bg-page">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-bold">{line.name}</span>
+                        <span dir="ltr" className="block text-start font-mono text-xs text-ink-3">{line.barcode}</span>
+                      </span>
+                      <span className="text-end text-xs text-ink-2">
+                        <span className="block">متبقي من الفاتورة: {remainingFor(line.productId)}</span>
+                        <span className="bidi">{formatEgp(line.pricePiastres)} للقطعة</span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {sourceReceipt.lines.every((line) => remainingFor(line.productId) === 0) && (
+              <p className="rounded-md border border-warn-line bg-warn-bg p-3 text-sm text-warn">
+                لا توجد كميات متبقية للإرجاع من هذه الفاتورة.
+              </p>
+            )}
+          </>
         )}
 
         {draft.length > 0 && (
           <div className="overflow-hidden rounded-md border border-line">
             <ul className="divide-y divide-line">
-              {draft.map(({ product, qty }) => (
-                <li key={product.id} className="flex flex-wrap items-center gap-3 p-3">
+              {draft.map(({ line, qty }) => (
+                <li key={line.productId} className="flex flex-wrap items-center gap-3 p-3">
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-bold">{product.name}</p>
-                    <p className="bidi text-xs text-ink-3">{formatEgp(product.pricePiastres)} للقطعة · متاح إرجاع {remainingFor(product.id)}</p>
+                    <p className="truncate text-sm font-bold">{line.name}</p>
+                    <p className="bidi text-xs text-ink-3">{formatEgp(line.pricePiastres)} للقطعة · متاح إرجاع {remainingFor(line.productId)}</p>
+                    {discountForDraftLine(line.productId, qty) > 0 && (
+                      <p className="text-xs text-ink-3">
+                        خصم الفاتورة الموزع على المرتجع: {formatEgp(discountForDraftLine(line.productId, qty))}
+                      </p>
+                    )}
                   </div>
                   <label className="flex items-center gap-2 text-sm font-bold">
                     الكمية
                     <input
                       type="number"
                       min={1}
-                      max={remainingFor(product.id)}
+                      max={remainingFor(line.productId)}
                       value={qty}
-                      onChange={(event) => updateQty(product, event.target.value)}
+                      onChange={(event) => updateQty(line, event.target.value)}
                       className="h-10 w-20 rounded border border-line px-2 text-center"
-                      aria-label={`كمية إرجاع ${product.name}`}
+                      aria-label={`كمية إرجاع ${line.name}`}
                     />
                   </label>
-                  <span className="bidi font-extrabold">{formatEgp(product.pricePiastres * qty)}</span>
-                  <button type="button" onClick={() => setDraft((items) => items.filter((line) => line.product.id !== product.id))} className="text-sm font-bold text-neg">حذف</button>
+                  <span className="bidi font-extrabold">{formatEgp(returnLineTotal(line, qty))}</span>
+                  <button type="button" onClick={() => setDraft((items) => items.filter((item) => item.line.productId !== line.productId))} className="text-sm font-bold text-neg">حذف</button>
                 </li>
               ))}
             </ul>
@@ -242,14 +328,51 @@ export function ReturnsPage() {
                   </button>
                 ))}
               </div>
-              <span className="bidi text-lg font-extrabold text-neg">إجمالي المرتجع: {formatEgp(total)}</span>
+              <span className="bidi text-lg font-extrabold text-neg">إجمالي المرتجع بعد الخصم: {formatEgp(total)}</span>
             </div>
           </div>
         )}
-        <Button type="button" onClick={submit} loading={saving} disabled={!draft.length}>
-          <Icon name="receipt" size={16} />
-          تأكيد المرتجع
-        </Button>
+        {sourceReceipt && (
+          <>
+            <div>
+              <label htmlFor="return-note" className="mb-2 block text-sm font-bold text-ink-2">ملاحظة (اختياري)</label>
+              <textarea
+                id="return-note"
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+                maxLength={500}
+                rows={3}
+                className="w-full rounded-md border border-line bg-card px-3 py-2 text-base text-ink sm:max-w-xl"
+                placeholder="أضف ملاحظة للمرتجع"
+              />
+            </div>
+            <div className="flex flex-wrap gap-3">
+              <Button type="button" onClick={submit} loading={saving} disabled={!draft.length}>
+                <Icon name="receipt" size={16} />
+                تأكيد المرتجع من فاتورة #{sourceReceipt.number}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={saving}
+                onClick={() => {
+                  setReceiptId("");
+                  setDraft([]);
+                  setQuery("");
+                  setNote("");
+                  setError(undefined);
+                }}
+              >
+                إلغاء المرتجع
+              </Button>
+            </div>
+          </>
+        )}
+        {!sourceReceipt && view.receipts.length > 0 && (
+          <p role="status" className="rounded-md border border-warn-line bg-warn-bg p-3 text-sm text-warn">
+            اختر فاتورة أصلية للمتابعة؛ إذا لم تكن موجودة، ألغِ العملية ولن يتم خصم شيء من المبيعات.
+          </p>
+        )}
       </section>
 
       <div className="flex flex-wrap items-center gap-3">
@@ -285,6 +408,11 @@ export function ReturnsPage() {
                   <div className="min-w-0 flex-1">
                     <p className="font-bold">مرتجع <span className="bidi">#{record.number}</span></p>
                     <p className="text-xs text-ink-3">{formatDateTime(record.createdAtIso)}</p>
+                    <p className="text-xs text-ink-3">
+                      {record.receiptId
+                        ? `فاتورة البيع الأصلية #${view.receipts.find((receipt) => receipt.id === record.receiptId)?.number ?? "—"}`
+                        : "مرتجع قديم غير مرتبط بفاتورة"}
+                    </p>
                   </div>
                   <PaymentBadge method={record.paymentMethod} />
                   <span className="bidi font-extrabold text-neg">−{formatEgp(record.totalPiastres)}</span>
@@ -292,11 +420,19 @@ export function ReturnsPage() {
                 <ul className="mt-3 space-y-1 border-t border-line pt-3 text-sm">
                   {record.lines.map((line) => (
                     <li key={line.productId} className="flex justify-between gap-3">
-                      <span>{line.name} × {line.qty}</span>
-                      <span className="bidi text-ink-2">{formatEgp(line.pricePiastres * line.qty)}</span>
+                      <span>
+                        {line.name} × {line.qty}
+                        {line.discountPiastres ? (
+                          <span className="block text-xs text-ink-3">خصم موزع: {formatEgp(line.discountPiastres)}</span>
+                        ) : null}
+                      </span>
+                      <span className="bidi text-ink-2">
+                        {formatEgp(line.pricePiastres * line.qty - (line.discountPiastres ?? 0))}
+                      </span>
                     </li>
                   ))}
                 </ul>
+                {record.note && <p className="mt-3 border-t border-line pt-3 text-sm text-ink-2">ملاحظة: {record.note}</p>}
               </li>
             ))}
           </ul>

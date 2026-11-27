@@ -52,4 +52,10 @@ describe("80 mm receipt print layout", () => {
     expect(html).toContain("كوبون مستر جنيه");
     expect(html).toContain("CPN-0123456789ABCDEF");
   });
+
+  it("prints the receipt note as escaped text", () => {
+    const html = receiptPrintHtml({ ...example, note: "<اتصال & ضمان>" });
+    expect(html).toContain("ملاحظة: &lt;اتصال &amp; ضمان&gt;");
+    expect(html).not.toContain("<اتصال & ضمان>");
+  });
 });

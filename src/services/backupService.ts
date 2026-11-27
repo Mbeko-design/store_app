@@ -89,20 +89,31 @@ function isReceipt(value: unknown): value is Receipt {
     (value.couponId === undefined || isString(value.couponId)) &&
     (value.couponCode === undefined || (isString(value.couponCode) && value.couponCode.length <= 60)) &&
     (value.couponStore === undefined || ["alban_sharaf", "mr_giny"].includes(String(value.couponStore))) &&
+    (value.note === undefined || (isString(value.note) && value.note.length <= 500)) &&
+    (value.updatedAtIso === undefined || isString(value.updatedAtIso)) &&
     ["cash", "vodafone"].includes(String(value.paymentMethod)) && isString(value.createdAtIso);
 }
 
 function isReturnLine(value: unknown): boolean {
-  return isRecord(value) && isString(value.productId) && isString(value.barcode) && isString(value.name) &&
-    isNonNegativeInteger(value.pricePiastres) && isNonNegativeInteger(value.qty) &&
-    (value.costPiastres === undefined || isNonNegativeInteger(value.costPiastres));
+  if (!isRecord(value) || !isString(value.productId) || !isString(value.barcode) || !isString(value.name) ||
+      !isNonNegativeInteger(value.pricePiastres) || !isNonNegativeInteger(value.qty) ||
+      (value.costPiastres !== undefined && !isNonNegativeInteger(value.costPiastres)) ||
+      (value.discountPiastres !== undefined && !isNonNegativeInteger(value.discountPiastres))) {
+    return false;
+  }
+  const lineTotal = value.pricePiastres * value.qty;
+  return Number.isSafeInteger(lineTotal) &&
+    (value.discountPiastres === undefined || value.discountPiastres <= lineTotal);
 }
 
 function isSaleReturn(value: unknown): value is SaleReturn {
   return isRecord(value) && isString(value.id) && isNonNegativeInteger(value.number) &&
     Array.isArray(value.lines) && value.lines.every(isReturnLine) &&
     isNonNegativeInteger(value.totalPiastres) &&
-    ["cash", "vodafone"].includes(String(value.paymentMethod)) && isString(value.createdAtIso);
+    ["cash", "vodafone"].includes(String(value.paymentMethod)) &&
+    (value.receiptId === undefined || isString(value.receiptId)) &&
+    (value.note === undefined || (isString(value.note) && value.note.length <= 500)) &&
+    isString(value.createdAtIso);
 }
 
 function isSupplierInvoiceLine(value: unknown): value is SupplierInvoiceLine {

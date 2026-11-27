@@ -13,6 +13,12 @@ export function normalizeBarcode(raw: string): string {
   return raw.trim().replace(/\s+/g, "").toUpperCase();
 }
 
+export function normalizeOptionalNote(raw: string | undefined, maxLength = 500): string | undefined {
+  const note = raw?.trim();
+  if (note && note.length > maxLength) throw new Error("invalid_note");
+  return note || undefined;
+}
+
 export function createInternalBarcode(id: string): string {
   const hexId = id.replaceAll("-", "");
   if (!/^[\da-f]{32}$/i.test(hexId)) throw new Error("invalid_product_id");

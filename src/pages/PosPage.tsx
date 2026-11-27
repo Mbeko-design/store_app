@@ -51,6 +51,7 @@ export function PosPage() {
   const [method, setMethod] = useState<PaymentMethod>("cash");
   const [discountAmount, setDiscountAmount] = useState("");
   const [discountError, setDiscountError] = useState<string | undefined>();
+  const [receiptNote, setReceiptNote] = useState("");
   const [appliedCoupon, setAppliedCoupon] = useState<DiscountCoupon | null>(null);
   const [couponError, setCouponError] = useState<string | undefined>();
   const [scanError, setScanError] = useState<string | undefined>();
@@ -114,6 +115,7 @@ export function PosPage() {
       setSaved(null);
       setDiscountAmount("");
       setDiscountError(undefined);
+      setReceiptNote("");
       setAppliedCoupon(null);
       setCouponError(undefined);
     }
@@ -211,11 +213,13 @@ export function PosPage() {
       const receipt = await saveReceipt({
         lines: cart,
         paymentMethod: method,
+        note: receiptNote,
         ...(appliedCoupon ? { couponId: appliedCoupon.id } : discountPiastres > 0 ? { discountPiastres } : {}),
       });
       setSaved(receipt);
       setCart([]);
       setDiscountAmount("");
+      setReceiptNote("");
       setAppliedCoupon(null);
       setCouponError(undefined);
       setScanError(undefined);
@@ -248,6 +252,7 @@ export function PosPage() {
     setCart([]);
     setDiscountAmount("");
     setDiscountError(undefined);
+    setReceiptNote("");
     setAppliedCoupon(null);
     setCouponError(undefined);
     setScanError(undefined);
@@ -506,6 +511,19 @@ export function PosPage() {
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="mt-4">
+          <label htmlFor="receipt-note" className="mb-2 block text-sm font-bold text-ink-2">ملاحظة الفاتورة (اختياري)</label>
+          <textarea
+            id="receipt-note"
+            value={receiptNote}
+            onChange={(event) => setReceiptNote(event.target.value)}
+            maxLength={500}
+            rows={3}
+            className="w-full rounded-md border border-line bg-card px-3 py-2 text-base text-ink"
+            placeholder="أضف ملاحظة تظهر مع الفاتورة"
+          />
         </div>
 
         <div className="mt-4 space-y-2 border-t border-line pt-4">

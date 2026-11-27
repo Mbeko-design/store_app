@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
+import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
 import { Icon } from "../components/Icon";
 import { PaymentBadge } from "../components/ShopBadges";
 import { ReceiptPrintButton } from "../components/ReceiptPrintButton";
+import { ReceiptEditDialog } from "../components/ReceiptEditDialog";
 import { SkeletonList, LoadingBlock } from "../components/Skeleton";
 import { SummaryCard } from "../components/SummaryCard";
 import { useLoading } from "../hooks/useData";
@@ -82,6 +84,7 @@ export function SalesPage() {
   const [fromDate, setFromDate] = useState(() => dateInputValue(new Date()));
   const [toDate, setToDate] = useState(() => dateInputValue(new Date()));
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [editingReceipt, setEditingReceipt] = useState<Receipt | null>(null);
 
   const periodReceipts = useMemo(
     () => recordsInPeriod(view?.receipts ?? [], period, fromDate, toDate),
@@ -307,7 +310,15 @@ export function SalesPage() {
                             <span dir="ltr" className="font-mono">{r.couponCode}</span>
                           </p>
                         )}
-                        <div className="mt-3 flex justify-end">
+                        {r.note && <p className="mt-3 border-t border-line pt-3 text-sm text-ink-2">ملاحظة: {r.note}</p>}
+                        {r.updatedAtIso && (
+                          <p className="mt-2 text-xs text-ink-3">آخر تعديل: {formatDateTime(r.updatedAtIso)}</p>
+                        )}
+                        <div className="mt-3 flex flex-wrap justify-end gap-2">
+                          <Button type="button" variant="secondary" onClick={() => setEditingReceipt(r)}>
+                            <Icon name="edit" size={15} />
+                            تعديل الفاتورة
+                          </Button>
                           <ReceiptPrintButton receipt={r} />
                         </div>
                       </div>
@@ -354,8 +365,16 @@ export function SalesPage() {
       </div>
 
       <p className="text-xs text-ink-3">
-        الفواتير محفوظة برقم متسلسل وتُخصم كمياتها من المخزون تلقائيًا — لا يوجد حذف للفواتير (تصحيح عبر الجرد).
+        الفواتير برقم متسلسل؛ تعديلها يحدّث المخزون والتقارير. لا يوجد حذف للفواتير (تصحيح الجرد متاح أيضًا).
       </p>
+      {editingReceipt && (
+        <ReceiptEditDialog
+          key={editingReceipt.id}
+          receipt={editingReceipt}
+          products={view.products}
+          onClose={() => setEditingReceipt(null)}
+        />
+      )}
     </div>
   );
 }

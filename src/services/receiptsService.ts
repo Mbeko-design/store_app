@@ -11,6 +11,7 @@ import {
   type StockMove,
 } from "../shop";
 import { stockOnHand } from "../shop/stock";
+import { normalizeOptionalNote } from "../validation/shop";
 import { newId } from "../utils/labels";
 import { db } from "./db";
 
@@ -21,6 +22,14 @@ export interface SaveReceiptInput {
   paymentMethod: PaymentMethod;
   discountPiastres?: number;
   couponId?: string;
+  note?: string;
+}
+
+export interface UpdateReceiptInput {
+  receiptId: string;
+  lines: Array<{ productId: string; qty: number; pricePiastres: number }>;
+  paymentMethod: PaymentMethod;
+  note?: string;
 }
 
 const SEQ_KEY = "receiptSeq";
@@ -32,6 +41,7 @@ const SEQ_KEY = "receiptSeq";
  */
 export async function saveReceipt(input: SaveReceiptInput): Promise<Receipt> {
   if (input.lines.length === 0) throw new Error("empty_receipt");
+  const note = normalizeOptionalNote(input.note);
 
   return db.transaction("rw", db.products, db.receipts, db.stockMoves, db.settings, db.discountCoupons, async () => {
     if (input.discountPiastres !== undefined &&
@@ -93,6 +103,7 @@ export async function saveReceipt(input: SaveReceiptInput): Promise<Receipt> {
         : {}),
       totalPiastres,
       paymentMethod: input.paymentMethod,
+      ...(note ? { note } : {}),
       createdAtIso: nowIso,
     };
     const moves: StockMove[] = input.lines.map((l) => ({
@@ -116,6 +127,126 @@ export async function saveReceipt(input: SaveReceiptInput): Promise<Receipt> {
     }
     await db.settings.put({ key: SEQ_KEY, value: String(number) });
     return receipt;
+  });
+}
+
+export async function updateReceipt(input: UpdateReceiptInput): Promise<Receipt> {
+  if (!input.receiptId) throw new Error("receipt_not_found");
+  if (input.lines.length === 0) throw new Error("empty_receipt");
+  if (input.paymentMethod !== "cash" && input.paymentMethod !== "vodafone") {
+    throw new Error("invalid_payment_method");
+  }
+  const note = normalizeOptionalNote(input.note);
+  const seen = new Set<string>();
+  for (const line of input.lines) {
+    if (!line.productId || seen.has(line.productId) ||
+        !Number.isSafeInteger(line.qty) || line.qty < 1 ||
+        !Number.isSafeInteger(line.pricePiastres) || line.pricePiastres <= 0 ||
+        !Number.isSafeInteger(line.qty * line.pricePiastres)) {
+      throw new Error("invalid_receipt_lines");
+    }
+    seen.add(line.productId);
+  }
+
+  return db.transaction("rw", db.products, db.receipts, db.returns, db.stockMoves, async () => {
+    const receipt = await db.receipts.get(input.receiptId);
+    if (!receipt) throw new Error("receipt_not_found");
+    const linkedReturns = await db.returns.where("receiptId").equals(receipt.id).toArray();
+    const returnedQtyByProduct = new Map<string, number>();
+    for (const record of linkedReturns) {
+      for (const line of record.lines) {
+        returnedQtyByProduct.set(line.productId, (returnedQtyByProduct.get(line.productId) ?? 0) + line.qty);
+      }
+    }
+    const newQtyByProduct = new Map(input.lines.map((line) => [line.productId, line.qty]));
+    for (const [productId, returnedQty] of returnedQtyByProduct) {
+      if ((newQtyByProduct.get(productId) ?? 0) < returnedQty) {
+        throw new Error("receipt_below_returned_qty");
+      }
+    }
+
+    const originalQtyByProduct = new Map<string, number>();
+    for (const line of receipt.lines) {
+      originalQtyByProduct.set(line.productId, (originalQtyByProduct.get(line.productId) ?? 0) + line.qty);
+    }
+    const productIds = new Set([...originalQtyByProduct.keys(), ...newQtyByProduct.keys()]);
+    const products = new Map<string, Product>();
+    for (const productId of productIds) {
+      const product = await db.products.get(productId);
+      if (!product) throw new Error("product_missing");
+      if (!originalQtyByProduct.has(productId) && product.archivedAtIso) throw new Error("product_archived");
+      const moves = await db.stockMoves.where("productId").equals(productId).toArray();
+      const stockAfterEdit = stockOnHand(moves, productId) +
+        (originalQtyByProduct.get(productId) ?? 0) - (newQtyByProduct.get(productId) ?? 0);
+      if (stockAfterEdit < 0) throw new Error("insufficient_stock");
+      products.set(productId, product);
+    }
+
+    const lines = input.lines.map((line) => {
+      const originalLine = receipt.lines.find((item) => item.productId === line.productId);
+      const product = products.get(line.productId);
+      if (!product) throw new Error("product_missing");
+      const costPiastres = originalLine ? originalLine.costPiastres : product.costPiastres;
+      return {
+        productId: line.productId,
+        barcode: originalLine?.barcode ?? product.barcode,
+        name: originalLine?.name ?? product.name,
+        pricePiastres: line.pricePiastres,
+        qty: line.qty,
+        ...(costPiastres !== undefined ? { costPiastres } : {}),
+      };
+    });
+    const subtotalPiastres = lines.reduce((sum, line) => sum + line.pricePiastres * line.qty, 0);
+    if (!Number.isSafeInteger(subtotalPiastres)) throw new Error("invalid_receipt_lines");
+    const originalSubtotalPiastres = receipt.subtotalPiastres ??
+      receipt.lines.reduce((sum, line) => sum + line.pricePiastres * line.qty, 0);
+    const discountPiastres = receipt.discountPiastres ??
+      Math.max(0, originalSubtotalPiastres - receipt.totalPiastres);
+    if (!Number.isSafeInteger(discountPiastres) || discountPiastres < 0 || discountPiastres > subtotalPiastres) {
+      throw new Error("receipt_discount_exceeds_total");
+    }
+    const nowIso = new Date().toISOString();
+    const updated: Receipt = {
+      ...receipt,
+      lines,
+      paymentMethod: input.paymentMethod,
+      ...(note ? { note } : { note: undefined }),
+      updatedAtIso: nowIso,
+      subtotalPiastres: discountPiastres > 0 ? subtotalPiastres : undefined,
+      discountPiastres: discountPiastres > 0 ? discountPiastres : undefined,
+      totalPiastres: subtotalPiastres - discountPiastres,
+    };
+
+    const existingMoves = await db.stockMoves
+      .where("refReceiptId")
+      .equals(receipt.id)
+      .filter((move) => move.type === "sale")
+      .toArray();
+    const movesByProduct = new Map<string, StockMove>();
+    for (const move of existingMoves) {
+      if (!movesByProduct.has(move.productId)) movesByProduct.set(move.productId, move);
+    }
+    const retainedMoveIds = new Set<string>();
+    const nextMoves: StockMove[] = lines.map((line) => {
+      const existing = movesByProduct.get(line.productId);
+      if (existing) retainedMoveIds.add(existing.id);
+      return {
+        id: existing?.id ?? newId(),
+        productId: line.productId,
+        type: "sale",
+        qty: line.qty,
+        refReceiptId: receipt.id,
+        createdAtIso: existing?.createdAtIso ?? nowIso,
+      };
+    });
+    const removedMoveIds = existingMoves
+      .filter((move) => !retainedMoveIds.has(move.id))
+      .map((move) => move.id);
+
+    await db.receipts.put(updated);
+    if (removedMoveIds.length) await db.stockMoves.bulkDelete(removedMoveIds);
+    await db.stockMoves.bulkPut(nextMoves);
+    return updated;
   });
 }
 

@@ -64,6 +64,8 @@ export interface Receipt {
   couponId?: string;
   couponCode?: string;
   couponStore?: CouponStore;
+  note?: string;
+  updatedAtIso?: string;
   totalPiastres: number; // final total after discount
   paymentMethod: PaymentMethod;
   createdAtIso: string;
@@ -76,14 +78,19 @@ export interface ReturnLine {
   pricePiastres: number;
   costPiastres?: number;
   qty: number;
+  /** Receipt discount allocated to this returned quantity. */
+  discountPiastres?: number;
 }
 
 export interface SaleReturn {
   id: string;
   number: number;
+  /** Missing only on legacy returns created before source-receipt selection was required. */
+  receiptId?: string;
   lines: ReturnLine[];
   totalPiastres: number;
   paymentMethod: PaymentMethod;
+  note?: string;
   createdAtIso: string;
 }
 

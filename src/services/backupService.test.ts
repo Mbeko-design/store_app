@@ -201,9 +201,20 @@ describe("backup validation", () => {
       createdAtIso: "2026-11-10T00:00:00.000Z",
       data: {
         ...emptyData,
+        receipts: [{
+          id: "receipt-1",
+          number: 1,
+          lines: [],
+          totalPiastres: 0,
+          paymentMethod: "cash",
+          note: "ملاحظة البيع",
+          updatedAtIso: "2026-11-11T00:00:00.000Z",
+          createdAtIso: "2026-11-10T00:00:00.000Z",
+        }],
         returns: [{
           id: "return-1",
           number: 1,
+          receiptId: "receipt-1",
           lines: [{
             productId: "product-1",
             barcode: "123",
@@ -211,9 +222,11 @@ describe("backup validation", () => {
             pricePiastres: 2500,
             costPiastres: 1500,
             qty: 1,
+            discountPiastres: 100,
           }],
-          totalPiastres: 2500,
+          totalPiastres: 2400,
           paymentMethod: "cash",
+          note: "ملاحظة المرتجع",
           createdAtIso: "2026-11-10T00:00:00.000Z",
         }],
         stockMoves: [{
@@ -221,13 +234,23 @@ describe("backup validation", () => {
           productId: "product-1",
           type: "return",
           qty: 1,
+          refReceiptId: "receipt-1",
           refReturnId: "return-1",
           createdAtIso: "2026-11-10T00:00:00.000Z",
         }],
         settings: [{ key: "returnSeq", value: "1" }],
       },
     }));
-    expect(backup.data.returns[0]?.totalPiastres).toBe(2500);
+    expect(backup.data.receipts[0]).toMatchObject({
+      note: "ملاحظة البيع",
+      updatedAtIso: "2026-11-11T00:00:00.000Z",
+    });
+    expect(backup.data.returns[0]).toMatchObject({
+      totalPiastres: 2400,
+      lines: [{ discountPiastres: 100 }],
+    });
+    expect(backup.data.returns[0]).toMatchObject({ receiptId: "receipt-1", note: "ملاحظة المرتجع" });
+    expect(backup.data.stockMoves[0]?.refReceiptId).toBe("receipt-1");
     expect(backup.data.stockMoves[0]?.refReturnId).toBe("return-1");
     expect(backup.data.settings[0]?.key).toBe("returnSeq");
   });

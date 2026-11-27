@@ -101,6 +101,10 @@ class CashyDB extends Dexie {
     this.version(8).stores({
       discountCoupons: "id, &code, batchId, store, status, createdAtIso",
     });
+    this.version(9).stores({
+      returns: "id, number, createdAtIso, receiptId",
+      stockMoves: "id, productId, createdAtIso, [productId+type], refReceiptId, refReturnId",
+    });
   }
 }
 

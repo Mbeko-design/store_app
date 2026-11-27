@@ -24,6 +24,9 @@ export function receiptPrintHtml(receipt: Receipt): string {
   const couponRow = receipt.couponCode && receipt.couponStore
     ? `<div class="summary-row"><span>كوبون ${escapeHtml(COUPON_STORE_LABEL[receipt.couponStore])}</span><strong>${escapeHtml(receipt.couponCode)}</strong></div>`
     : "";
+  const noteRow = receipt.note
+    ? `<p class="note">ملاحظة: ${escapeHtml(receipt.note)}</p>`
+    : "";
   const rows = receipt.lines
     .map(
       (line) => `
@@ -60,6 +63,7 @@ export function receiptPrintHtml(receipt: Receipt): string {
           .line-details, .total { display: flex; justify-content: space-between; gap: 2mm; }
           .line-details { font-size: 9pt; }
           .summary-row { display: flex; justify-content: space-between; gap: 2mm; margin-top: 1.5mm; font-size: 9pt; }
+          .note { margin: 3mm 0 0; padding-top: 2mm; border-top: 1px dashed #999; overflow-wrap: anywhere; }
           .total { margin-top: 2mm; padding-top: 2mm; border-top: 1px solid #000; font-size: 12pt; font-weight: 700; }
           .thanks { margin: 4mm 0 0; padding-top: 2mm; border-top: 1px dashed #555; font-size: 9pt; }
           @media screen {
@@ -79,6 +83,7 @@ export function receiptPrintHtml(receipt: Receipt): string {
           <ul class="lines">${rows}</ul>
           ${discountRow}
           ${couponRow}
+          ${noteRow}
           <div class="total"><span>الإجمالي</span><span>${escapeHtml(formatEgp(receipt.totalPiastres))}</span></div>
           <p class="thanks">شكرًا لزيارتكم</p>
         </main>
