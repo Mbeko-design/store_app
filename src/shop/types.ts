@@ -121,6 +121,25 @@ export interface SupplierInvoice {
   createdAtIso: string;
 }
 
+export type ShopExpenseCategory = "fouad" | "saad" | "shop";
+
+export interface ShopExpense {
+  id: string;
+  description: string;
+  category: ShopExpenseCategory;
+  amountPiastres: number;
+  note?: string;
+  createdAtIso: string;
+}
+
+export interface ShopFundContribution {
+  id: string;
+  description: string;
+  amountPiastres: number;
+  note?: string;
+  createdAtIso: string;
+}
+
 /** Stock status — icon + word in the UI, never color alone. */
 export type StockStatus = "out" | "low" | "ok";
 

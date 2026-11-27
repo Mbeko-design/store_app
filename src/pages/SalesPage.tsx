@@ -14,6 +14,9 @@ import {
   salesAfterSupplierPayments,
   salesTotal,
   supplierPaymentsTotal,
+  profitAfterExpensesAndFund,
+  shopExpensesTotal,
+  fundContributionsTotal,
   soldItems,
   todayRange,
   type PaymentMethod,
@@ -91,6 +94,14 @@ export function SalesPage() {
     () => recordsInPeriod(view?.supplierInvoices ?? [], period, fromDate, toDate),
     [view, period, fromDate, toDate],
   );
+  const periodExpenses = useMemo(
+    () => recordsInPeriod(view?.expenses ?? [], period, fromDate, toDate),
+    [view, period, fromDate, toDate],
+  );
+  const periodFundContributions = useMemo(
+    () => recordsInPeriod(view?.fundContributions ?? [], period, fromDate, toDate),
+    [view, period, fromDate, toDate],
+  );
   const filtered = useMemo(
     () => method === "all" ? periodReceipts : periodReceipts.filter((r) => r.paymentMethod === method),
     [periodReceipts, method],
@@ -110,6 +121,15 @@ export function SalesPage() {
   const profit = useMemo(
     () => salesProfit(filtered, view?.products ?? [], filteredReturns),
     [filtered, filteredReturns, view?.products],
+  );
+  const periodGrossProfit = useMemo(
+    () => salesProfit(periodReceipts, view?.products ?? [], periodReturns),
+    [periodReceipts, periodReturns, view?.products],
+  );
+  const netProfitAfterExpenses = profitAfterExpensesAndFund(
+    periodGrossProfit.profitPiastres,
+    periodExpenses,
+    periodFundContributions,
   );
 
   const toggle = (id: string) =>
@@ -167,7 +187,7 @@ export function SalesPage() {
       </div>
 
       {/* Totals of the filtered set */}
-      <section aria-label="إجماليات المبيعات" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+      <section aria-label="إجماليات المبيعات" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <SummaryCard label="عدد الفواتير" amount={`${filtered.length}`} tone="brand" icon="receipt" />
         <SummaryCard label="صافي المبيعات" amount={formatEgp(total)} tone="pos" icon="chart" sub="بعد خصم المرتجعات المسجلة في الفترة" />
         <SummaryCard
@@ -187,6 +207,13 @@ export function SalesPage() {
           tone={netAfterSupplierPayments < 0 ? "neg" : "cash"}
           icon="wallet"
           sub={`للفترة المحددة وكل طرق الدفع · المدفوع للموردين ${formatEgp(supplierPaymentsTotal(periodSupplierInvoices))} · الآجل غير مخصوم`}
+        />
+        <SummaryCard
+          label="الربح بعد المصروفات ودعم الصندوق"
+          amount={formatEgp(netProfitAfterExpenses)}
+          tone={netProfitAfterExpenses < 0 ? "neg" : "cash"}
+          icon="wallet"
+          sub={`كل طرق الدفع · مصروفات ${formatEgp(shopExpensesTotal(periodExpenses))} · دعم ${formatEgp(fundContributionsTotal(periodFundContributions))}`}
         />
       </section>
 

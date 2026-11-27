@@ -1,5 +1,15 @@
 import type { Account, Operation } from "../accounting/types";
-import type { Product, Receipt, SaleReturn, ShopAsset, StockMove, SupplierInvoice, SupplierInvoiceLine } from "../shop/types";
+import type {
+  Product,
+  Receipt,
+  SaleReturn,
+  ShopAsset,
+  ShopExpense,
+  ShopFundContribution,
+  StockMove,
+  SupplierInvoice,
+  SupplierInvoiceLine,
+} from "../shop/types";
 import { db, type ProfileRow, type SettingsRow } from "./db";
 
 const BACKUP_FORMAT = "basata-tech-backup";
@@ -18,6 +28,8 @@ export interface AppBackup {
     stockMoves: StockMove[];
     shopAssets: ShopAsset[];
     supplierInvoices: SupplierInvoice[];
+    shopExpenses: ShopExpense[];
+    fundContributions: ShopFundContribution[];
     settings: SettingsRow[];
     profile: ProfileRow[];
   };
@@ -131,6 +143,23 @@ function isShopAsset(value: unknown): value is BackupShopAsset {
     isString(value.createdAtIso);
 }
 
+function isShopExpense(value: unknown): value is ShopExpense {
+  return isRecord(value) && isString(value.id) &&
+    isString(value.description) && value.description.length > 0 && value.description.length <= 80 &&
+    ["fouad", "saad", "shop"].includes(String(value.category)) &&
+    isNonNegativeInteger(value.amountPiastres) && value.amountPiastres > 0 &&
+    (value.note === undefined || (isString(value.note) && value.note.length <= 200)) &&
+    isString(value.createdAtIso);
+}
+
+function isFundContribution(value: unknown): value is ShopFundContribution {
+  return isRecord(value) && isString(value.id) &&
+    isString(value.description) && value.description.length > 0 && value.description.length <= 80 &&
+    isNonNegativeInteger(value.amountPiastres) && value.amountPiastres > 0 &&
+    (value.note === undefined || (isString(value.note) && value.note.length <= 200)) &&
+    isString(value.createdAtIso);
+}
+
 function isSettingsRow(value: unknown): value is SettingsRow {
   return isRecord(value) &&
     ["previewData", "receiptSeq", "returnSeq", "supplierInvoiceSeq"].includes(String(value.key)) &&
@@ -146,9 +175,9 @@ function isArrayOf<T>(value: unknown, guard: (item: unknown) => item is T): valu
 }
 
 export async function createBackup(): Promise<AppBackup> {
-  const [accounts, operations, products, receipts, returns, stockMoves, shopAssets, supplierInvoices, settings, profile] = await db.transaction(
+  const [accounts, operations, products, receipts, returns, stockMoves, shopAssets, supplierInvoices, shopExpenses, fundContributions, settings, profile] = await db.transaction(
     "r",
-    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.supplierInvoices, db.settings, db.profile],
+    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.supplierInvoices, db.shopExpenses, db.fundContributions, db.settings, db.profile],
     () => Promise.all([
       db.accounts.toArray(),
       db.operations.toArray(),
@@ -158,6 +187,8 @@ export async function createBackup(): Promise<AppBackup> {
       db.stockMoves.toArray(),
       db.shopAssets.toArray(),
       db.supplierInvoices.toArray(),
+      db.shopExpenses.toArray(),
+      db.fundContributions.toArray(),
       db.settings.toArray(),
       db.profile.toArray(),
     ]),
@@ -166,7 +197,20 @@ export async function createBackup(): Promise<AppBackup> {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     createdAtIso: new Date().toISOString(),
-    data: { accounts, operations, products, receipts, returns, stockMoves, shopAssets, supplierInvoices, settings, profile },
+    data: {
+      accounts,
+      operations,
+      products,
+      receipts,
+      returns,
+      stockMoves,
+      shopAssets,
+      supplierInvoices,
+      shopExpenses,
+      fundContributions,
+      settings,
+      profile,
+    },
   };
 }
 
@@ -191,6 +235,8 @@ export function parseBackup(text: string): AppBackup {
       !isArrayOf(data.stockMoves, isStockMove) ||
       !isArrayOf(data.shopAssets, isShopAsset) ||
       (data.supplierInvoices !== undefined && !isArrayOf(data.supplierInvoices, isSupplierInvoice)) ||
+      (data.shopExpenses !== undefined && !isArrayOf(data.shopExpenses, isShopExpense)) ||
+      (data.fundContributions !== undefined && !isArrayOf(data.fundContributions, isFundContribution)) ||
       !isArrayOf(data.settings, isSettingsRow) ||
       !isArrayOf(data.profile, isProfileRow)) {
     throw new Error("invalid_backup_data");
@@ -209,6 +255,8 @@ export function parseBackup(text: string): AppBackup {
       stockMoves: data.stockMoves,
       shopAssets: data.shopAssets.map((asset) => ({ ...asset, owner: asset.owner ?? "fouad" })),
       supplierInvoices: data.supplierInvoices ?? [],
+      shopExpenses: data.shopExpenses ?? [],
+      fundContributions: data.fundContributions ?? [],
       settings: data.settings,
       profile: data.profile,
     },
@@ -231,7 +279,7 @@ export async function downloadBackup(): Promise<void> {
 export async function restoreBackup(backup: AppBackup): Promise<void> {
   await db.transaction(
     "rw",
-    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.supplierInvoices, db.settings, db.profile],
+    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.supplierInvoices, db.shopExpenses, db.fundContributions, db.settings, db.profile],
     async () => {
       await Promise.all([
         db.accounts.clear(),
@@ -242,6 +290,8 @@ export async function restoreBackup(backup: AppBackup): Promise<void> {
         db.stockMoves.clear(),
         db.shopAssets.clear(),
         db.supplierInvoices.clear(),
+        db.shopExpenses.clear(),
+        db.fundContributions.clear(),
         db.settings.clear(),
         db.profile.clear(),
       ]);
@@ -253,6 +303,8 @@ export async function restoreBackup(backup: AppBackup): Promise<void> {
       if (backup.data.stockMoves.length) await db.stockMoves.bulkAdd(backup.data.stockMoves);
       if (backup.data.shopAssets.length) await db.shopAssets.bulkAdd(backup.data.shopAssets);
       if (backup.data.supplierInvoices.length) await db.supplierInvoices.bulkAdd(backup.data.supplierInvoices);
+      if (backup.data.shopExpenses.length) await db.shopExpenses.bulkAdd(backup.data.shopExpenses);
+      if (backup.data.fundContributions.length) await db.fundContributions.bulkAdd(backup.data.fundContributions);
       if (backup.data.settings.length) await db.settings.bulkAdd(backup.data.settings);
       if (backup.data.profile.length) await db.profile.bulkAdd(backup.data.profile);
     },

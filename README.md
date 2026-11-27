@@ -171,6 +171,9 @@ and its own pure module (`src/shop/`). Shop activity **never touches** the Vodaf
   stock. The remaining balance stays as supplier credit. Sales reports show net sales after
   supplier payments for the selected date range without changing the sales total; unpaid credit
   is not deducted. Supplier invoices and balances are included in app backups.
+- **Personal expenses:** the shop expenses tab records spending for Fouad, Saad, or the shop, plus
+  support added to the supply fund. The profit summary subtracts all expenses and adds fund support;
+  it can be negative. These entries are included in app backups.
 - **Returns:** search by product name/barcode and return part of the quantity previously sold.
   Returned stock is added back to inventory and its value is deducted from net sales at the
   product's current selling price. The return quantity cannot exceed the remaining sold quantity.

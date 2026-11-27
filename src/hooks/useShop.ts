@@ -17,6 +17,8 @@ import {
   type Receipt,
   type SaleReturn,
   type ShopAsset,
+  type ShopExpense,
+  type ShopFundContribution,
   type SoldItem,
   type StockRow,
   type SupplierInvoice,
@@ -26,6 +28,7 @@ import { listProducts } from "../services/productsService";
 import { allStockMoves, listReceipts } from "../services/receiptsService";
 import { listReturns } from "../services/returnsService";
 import { listSupplierInvoices } from "../services/supplierInvoicesService";
+import { listFundContributions, listShopExpenses } from "../services/shopFinanceService";
 
 /**
  * Shop data hooks — glue between IndexedDB and the PURE shop module.
@@ -65,6 +68,8 @@ export interface ShopView {
   receipts: Receipt[]; // newest first
   returns: SaleReturn[]; // newest first
   supplierInvoices: SupplierInvoice[]; // newest first
+  expenses: ShopExpense[]; // newest first
+  fundContributions: ShopFundContribution[]; // newest first
   sold: SoldItem[]; // aggregated, qty desc
   low: StockRow[]; // نفد / منخفض
   assets: ShopAsset[]; // fixed equipment
@@ -83,15 +88,17 @@ export interface ShopView {
 
 export function useShopView(): ShopView | undefined {
   const data = useLiveQuery(async () => {
-    const [products, receipts, returns, moves, assets, supplierInvoices] = await Promise.all([
+    const [products, receipts, returns, moves, assets, supplierInvoices, expenses, fundContributions] = await Promise.all([
       listProducts(true),
       listReceipts(),
       listReturns(),
       allStockMoves(),
       listAssets(),
       listSupplierInvoices(),
+      listShopExpenses(),
+      listFundContributions(),
     ]);
-    return { products, receipts, returns, moves, assets, supplierInvoices };
+    return { products, receipts, returns, moves, assets, supplierInvoices, expenses, fundContributions };
   }, []);
 
   return useMemo(() => {
@@ -107,6 +114,8 @@ export function useShopView(): ShopView | undefined {
       receipts: data.receipts,
       returns: data.returns,
       supplierInvoices: data.supplierInvoices,
+      expenses: data.expenses,
+      fundContributions: data.fundContributions,
       sold: soldItems(data.receipts, data.returns),
       low: lowStockRows(rows),
       assets: data.assets,

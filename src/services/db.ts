@@ -1,6 +1,15 @@
 import Dexie, { type Table } from "dexie";
 import type { Account, Operation } from "../accounting/types";
-import type { Product, Receipt, SaleReturn, ShopAsset, StockMove, SupplierInvoice } from "../shop/types";
+import type {
+  Product,
+  Receipt,
+  SaleReturn,
+  ShopAsset,
+  ShopExpense,
+  ShopFundContribution,
+  StockMove,
+  SupplierInvoice,
+} from "../shop/types";
 
 /**
  * Basata Tech (بساطه تك) persistence: IndexedDB via Dexie — LOCAL ONLY.
@@ -30,6 +39,8 @@ class CashyDB extends Dexie {
   stockMoves!: Table<StockMove, string>;
   shopAssets!: Table<ShopAsset, string>;
   supplierInvoices!: Table<SupplierInvoice, string>;
+  shopExpenses!: Table<ShopExpense, string>;
+  fundContributions!: Table<ShopFundContribution, string>;
 
   constructor() {
     super("cashy");
@@ -80,6 +91,10 @@ class CashyDB extends Dexie {
       stockMoves: "id, productId, createdAtIso, [productId+type]",
       shopAssets: "id, createdAtIso",
       supplierInvoices: "id, number, supplierName, createdAtIso",
+    });
+    this.version(7).stores({
+      shopExpenses: "id, category, createdAtIso",
+      fundContributions: "id, createdAtIso",
     });
   }
 }

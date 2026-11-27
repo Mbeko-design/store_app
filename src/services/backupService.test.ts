@@ -12,6 +12,8 @@ const emptyData = {
   stockMoves: [],
   shopAssets: [],
   supplierInvoices: [],
+  shopExpenses: [],
+  fundContributions: [],
   settings: [],
   profile: [],
 };
@@ -55,6 +57,19 @@ describe("backup validation", () => {
           remainingPiastres: 5000,
           createdAtIso: "2026-11-10T00:00:00.000Z",
         }],
+        shopExpenses: [{
+          id: "expense-1",
+          description: "مواصلات",
+          category: "fouad",
+          amountPiastres: 3000,
+          createdAtIso: "2026-11-10T00:00:00.000Z",
+        }],
+        fundContributions: [{
+          id: "fund-1",
+          description: "دعم الصندوق",
+          amountPiastres: 5000,
+          createdAtIso: "2026-11-10T00:00:00.000Z",
+        }],
         settings: [{ key: "supplierInvoiceSeq", value: "1" }],
       },
     }));
@@ -66,6 +81,8 @@ describe("backup validation", () => {
       paidPiastres: 15000,
       remainingPiastres: 5000,
     });
+    expect(backup.data.shopExpenses[0]?.category).toBe("fouad");
+    expect(backup.data.fundContributions[0]?.amountPiastres).toBe(5000);
     expect(backup.data.settings[0]?.key).toBe("supplierInvoiceSeq");
   });
 
@@ -88,19 +105,42 @@ describe("backup validation", () => {
       createdAtIso: "2026-11-10T00:00:00.000Z",
     };
     await db.supplierInvoices.put(invoice);
+    const expense = {
+      id: "shop-expense-roundtrip",
+      description: "مواصلات",
+      category: "fouad" as const,
+      amountPiastres: 3000,
+      createdAtIso: "2026-11-10T00:00:00.000Z",
+    };
+    const contribution = {
+      id: "fund-contribution-roundtrip",
+      description: "دعم الصندوق",
+      amountPiastres: 5000,
+      createdAtIso: "2026-11-10T00:00:00.000Z",
+    };
+    await db.shopExpenses.put(expense);
+    await db.fundContributions.put(contribution);
 
     const backup = await createBackup();
     expect(backup.data.supplierInvoices).toEqual([invoice]);
+    expect(backup.data.shopExpenses).toEqual([expense]);
+    expect(backup.data.fundContributions).toEqual([contribution]);
     await db.supplierInvoices.clear();
+    await db.shopExpenses.clear();
+    await db.fundContributions.clear();
     await restoreBackup(backup);
 
     await expect(db.supplierInvoices.toArray()).resolves.toEqual([invoice]);
+    await expect(db.shopExpenses.toArray()).resolves.toEqual([expense]);
+    await expect(db.fundContributions.toArray()).resolves.toEqual([contribution]);
   });
 
   it("accepts return records and defaults returns in an older backup to an empty list", () => {
     const legacy = { ...emptyData };
     delete (legacy as Partial<typeof emptyData>).returns;
     delete (legacy as Partial<typeof emptyData>).supplierInvoices;
+    delete (legacy as Partial<typeof emptyData>).shopExpenses;
+    delete (legacy as Partial<typeof emptyData>).fundContributions;
     const olderBackup = parseBackup(JSON.stringify({
       format: "basata-tech-backup",
       version: 1,
@@ -109,6 +149,8 @@ describe("backup validation", () => {
     }));
     expect(olderBackup.data.returns).toEqual([]);
     expect(olderBackup.data.supplierInvoices).toEqual([]);
+    expect(olderBackup.data.shopExpenses).toEqual([]);
+    expect(olderBackup.data.fundContributions).toEqual([]);
 
     const backup = parseBackup(JSON.stringify({
       format: "basata-tech-backup",

@@ -15,6 +15,10 @@ import {
   salesProfit,
   salesAfterSupplierPayments,
   supplierPaymentsTotal,
+  fundContributionsTotal,
+  profitAfterExpensesAndFund,
+  shopExpensesByCategory,
+  shopExpensesTotal,
   removeLine,
   setLineQty,
   soldCount,
@@ -31,7 +35,16 @@ import {
   stockCostValue,
   totalAfterDiscount,
 } from "./index";
-import type { Product, Receipt, SaleReturn, ShopAsset, StockMove, SupplierInvoice } from "./types";
+import type {
+  Product,
+  Receipt,
+  SaleReturn,
+  ShopAsset,
+  ShopExpense,
+  ShopFundContribution,
+  StockMove,
+  SupplierInvoice,
+} from "./types";
 
 // ---------- fixtures ----------
 
@@ -284,6 +297,24 @@ describe("supplier purchase payments", () => {
     expect(supplierPaymentsTotal([invoice])).toBe(15_000);
     expect(salesAfterSupplierPayments(50_000, supplierPaymentsTotal([invoice]))).toBe(35_000);
     expect(salesTotal([receipt("r1", [["a", 1, 500]])])).toBe(50_000);
+  });
+});
+
+describe("personal expenses and fund support", () => {
+  it("subtracts all expenses, adds fund support, and allows negative profit", () => {
+    const expenses: ShopExpense[] = [
+      { id: "e1", description: "مواصلات", category: "fouad", amountPiastres: 20_000, createdAtIso: "2026-10-02T12:00:00.000Z" },
+      { id: "e2", description: "مشتريات", category: "saad", amountPiastres: 30_000, createdAtIso: "2026-10-02T12:00:00.000Z" },
+      { id: "e3", description: "كهرباء", category: "shop", amountPiastres: 40_000, createdAtIso: "2026-10-02T12:00:00.000Z" },
+    ];
+    const contributions: ShopFundContribution[] = [
+      { id: "f1", description: "دعم الصندوق", amountPiastres: 10_000, createdAtIso: "2026-10-02T12:00:00.000Z" },
+    ];
+
+    expect(shopExpensesTotal(expenses)).toBe(90_000);
+    expect(shopExpensesByCategory(expenses)).toEqual({ fouad: 20_000, saad: 30_000, shop: 40_000 });
+    expect(fundContributionsTotal(contributions)).toBe(10_000);
+    expect(profitAfterExpensesAndFund(50_000, expenses, contributions)).toBe(-30_000);
   });
 });
 
