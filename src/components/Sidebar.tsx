@@ -1,12 +1,6 @@
 import { NavLink } from "react-router";
 import { Icon, type IconName } from "./Icon";
 
-const NAV: Array<{ to: string; label: string; icon: IconName; end?: boolean }> = [
-  { to: "/", label: "لوحة التحكم", icon: "home", end: true },
-  { to: "/accounts", label: "الحسابات", icon: "wallet" },
-  { to: "/add", label: "إضافة عملية", icon: "plus" },
-];
-
 /** Separate section: shop management (phone shop) — own group with a divider. */
 const SHOP_NAV: Array<{ to: string; label: string; icon: IconName; end?: boolean }> = [
   { to: "/shop", label: "لوحة المتجر", icon: "chart", end: true },
@@ -47,29 +41,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
         </div>
 
         <nav className="mt-2 flex-1 overflow-y-auto px-3" aria-label="أقسام التطبيق">
-          {/* Cash management — the money ledger */}
-          <p className="px-3 pb-1.5 text-[10px] font-extrabold tracking-wider text-white/45">إدارة الكاش</p>
-          <div className="space-y-1">
-            {NAV.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                onClick={onClose}
-                className={({ isActive }) =>
-                  `flex min-h-11 items-center gap-3 rounded-md border px-3 text-sm font-bold transition-colors ${
-                    isActive ? "border-white/15 bg-white/12 text-white" : "border-transparent text-white/70 hover:bg-white/8 hover:text-white"
-                  }`
-                }
-              >
-                <Icon name={item.icon} size={18} />
-                {item.label}
-              </NavLink>
-            ))}
-          </div>
-
-          {/* Shop management — separate section */}
-          <div className="mt-3 border-t border-white/10 pt-3">
+          <div>
             <p className="px-3 pb-1.5 text-[10px] font-extrabold tracking-wider text-white/45">إدارة المتجر</p>
             <div className="space-y-1">
               {SHOP_NAV.map((item) => (

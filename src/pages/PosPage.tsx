@@ -34,7 +34,7 @@ import { useToast } from "../components/Toast";
 import { formatEgp, formatTime } from "../utils/format";
 import { parseAmountInput } from "../validation/money";
 
-const METHODS: PaymentMethod[] = ["cash", "vodafone"];
+const METHODS: PaymentMethod[] = ["vodafone"];
 
 /**
  * نقطة البيع — scan → cart → save.
@@ -48,7 +48,7 @@ export function PosPage() {
 
   const [scanValue, setScanValue] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
-  const [method, setMethod] = useState<PaymentMethod>("cash");
+  const [method, setMethod] = useState<PaymentMethod>("vodafone");
   const [discountAmount, setDiscountAmount] = useState("");
   const [discountError, setDiscountError] = useState<string | undefined>();
   const [receiptNote, setReceiptNote] = useState("");
@@ -490,7 +490,7 @@ export function PosPage() {
           <span className="mb-2 block text-sm font-bold text-ink-2" id="pay-method-label">
             طريقة الدفع
           </span>
-          <div role="radiogroup" aria-labelledby="pay-method-label" className="grid grid-cols-2 gap-2">
+          <div role="radiogroup" aria-labelledby="pay-method-label" className="grid max-w-sm grid-cols-1 gap-2">
             {METHODS.map((m) => (
               <button
                 key={m}
@@ -500,13 +500,11 @@ export function PosPage() {
                 onClick={() => setMethod(m)}
                 className={`flex h-12 items-center justify-center gap-2 rounded-md border-2 text-sm font-bold transition-colors ${
                   method === m
-                    ? m === "cash"
-                      ? "border-cash bg-cash-bg text-cash"
-                      : "border-brand bg-brand/8 text-brand"
+                    ? "border-brand bg-brand/8 text-brand"
                     : "border-line bg-card text-ink-2 hover:bg-page"
                 }`}
               >
-                <Icon name={m === "cash" ? "wallet" : "phone"} size={18} />
+                <Icon name="phone" size={18} />
                 {PAYMENT_LABEL[m]}
               </button>
             ))}

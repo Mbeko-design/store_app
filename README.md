@@ -165,11 +165,12 @@ and its own pure module (`src/shop/`). Shop activity **never touches** the Vodaf
   Inventory shows wholesale stock value and the detailed list of fixed equipment/assets.
 - Scanning an already-registered barcode opens a stock-in shortcut instead of failing; duplicates
   are blocked on submit.
-- **POS:** scan → cart line (re-scan increments qty, clamped to stock) → payment method
-  (نقدًا / فودافون كاش), optional fixed discount amount in EGP or one coupon → save. Coupon discounts
+- **POS:** scan → cart line (re-scan increments qty, clamped to stock) → Vodafone Cash payment,
+  optional fixed discount amount in EGP or one coupon → save. Coupon discounts
   may be fixed EGP amounts or percentages; each coupon is accepted once and at most one coupon is
   allowed per receipt. Coupon use is committed atomically with the receipt and is included in backups.
-  An **unknown product barcode opens the registration dialog prefilled**.
+  An **unknown product barcode opens the registration dialog prefilled**. Older receipts recorded as
+  cash remain in history; cash is no longer offered for new POS sales.
 - **Discount coupons:** choose البان شرف or مستر جنيه, discount type/value, and quantity. The app
   generates unique `CPN-` Code 128 barcodes and lays out 12 black-framed coupons per A4 page.
   Printing and redemption are handled by this app; coupons are not synchronized to external POS

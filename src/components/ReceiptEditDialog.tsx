@@ -10,7 +10,7 @@ import { Icon } from "./Icon";
 import { useToast } from "./Toast";
 
 type EditableLine = { productId: string; qty: string; priceEgp: string };
-const METHODS: PaymentMethod[] = ["cash", "vodafone"];
+const METHODS: PaymentMethod[] = ["vodafone"];
 
 function errorText(code: string): string {
   if (code === "receipt_below_returned_qty") return "لا يمكن تقليل الكمية عن الكمية المرتجعة من هذه الفاتورة.";
@@ -248,7 +248,12 @@ export function ReceiptEditDialog({
 
           <div>
             <span className="mb-2 block text-sm font-bold text-ink-2">طريقة الدفع</span>
-            <div className="grid grid-cols-2 gap-2">
+            {receipt.paymentMethod === "cash" && (
+              <p className="mb-2 rounded-md bg-page px-3 py-2 text-sm text-ink-2">
+                هذه فاتورة قديمة مسجلة نقدًا؛ لا يتاح اختيار النقد في الفواتير الجديدة.
+              </p>
+            )}
+            <div className="grid grid-cols-1 gap-2">
               {METHODS.map((method) => (
                 <button
                   key={method}
@@ -259,7 +264,7 @@ export function ReceiptEditDialog({
                     paymentMethod === method ? "border-brand bg-brand/8 text-brand" : "border-line text-ink-2"
                   }`}
                 >
-                  {method === "cash" ? "نقدًا" : "فودافون كاش"}
+                  فودافون كاش
                 </button>
               ))}
             </div>
