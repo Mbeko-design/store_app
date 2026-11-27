@@ -167,6 +167,10 @@ and its own pure module (`src/shop/`). Shop activity **never touches** the Vodaf
   (نقدًا / فودافون كاش), optional fixed discount amount in EGP → save. The discount amount and
   net total are stored on the receipt. An **unknown barcode opens the registration dialog prefilled**.
 - **Stock-in:** optionally record the supplier name with each incoming stock movement.
+- **Supplier invoices:** record the supplier, items, unit costs, and amount paid when receiving
+  stock. The remaining balance stays as supplier credit. Sales reports show net sales after
+  supplier payments for the selected date range without changing the sales total; unpaid credit
+  is not deducted. Supplier invoices and balances are included in app backups.
 - **Returns:** search by product name/barcode and return part of the quantity previously sold.
   Returned stock is added back to inventory and its value is deducted from net sales at the
   product's current selling price. The return quantity cannot exceed the remaining sold quantity.

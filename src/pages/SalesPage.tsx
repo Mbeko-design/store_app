@@ -10,10 +10,10 @@ import { useLoading } from "../hooks/useData";
 import { useShopView } from "../hooks/useShop";
 import {
   averageReceipt,
-  receiptsInRange,
-  returnsInRange,
   salesProfit,
+  salesAfterSupplierPayments,
   salesTotal,
+  supplierPaymentsTotal,
   soldItems,
   todayRange,
   type PaymentMethod,
@@ -42,6 +42,33 @@ function dateInputValue(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+function recordsInPeriod<T extends { createdAtIso: string }>(
+  records: T[],
+  period: Period,
+  fromDate: string,
+  toDate: string,
+): T[] {
+  if (period === "all") return records;
+
+  let start: Date | undefined;
+  let end: Date | undefined;
+  if (period === "today") {
+    ({ start, end } = todayRange());
+  } else if (period === "month") {
+    ({ start, end } = localMonthRange());
+  } else {
+    if (fromDate && toDate && fromDate > toDate) return [];
+    start = fromDate ? new Date(`${fromDate}T00:00:00`) : undefined;
+    end = toDate ? new Date(`${toDate}T00:00:00`) : undefined;
+    if (end) end.setDate(end.getDate() + 1);
+  }
+
+  return records.filter((record) => {
+    const time = Date.parse(record.createdAtIso);
+    return (!start || time >= start.getTime()) && (!end || time < end.getTime());
+  });
+}
+
 /** المبيعات — receipts (expandable), sold-items report, filters. */
 export function SalesPage() {
   const view = useShopView();
@@ -52,54 +79,33 @@ export function SalesPage() {
   const [toDate, setToDate] = useState(() => dateInputValue(new Date()));
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
-  const filtered = useMemo(() => {
-    if (!view) return [] as Receipt[];
-    let list = view.receipts;
-    if (period === "today") {
-      const { start, end } = todayRange();
-      list = receiptsInRange(list, start, end);
-    } else if (period === "month") {
-      const { start, end } = localMonthRange();
-      list = receiptsInRange(list, start, end);
-    } else if (period === "custom") {
-      if (fromDate && toDate && fromDate > toDate) return [] as Receipt[];
-      const start = fromDate ? new Date(`${fromDate}T00:00:00`) : undefined;
-      const end = toDate ? new Date(`${toDate}T00:00:00`) : undefined;
-      if (end) end.setDate(end.getDate() + 1);
-      list = list.filter((receipt) => {
-        const time = Date.parse(receipt.createdAtIso);
-        return (!start || time >= start.getTime()) && (!end || time < end.getTime());
-      });
-    }
-    if (method !== "all") list = list.filter((r) => r.paymentMethod === method);
-    return list;
-  }, [view, period, method, fromDate, toDate]);
-
-  const filteredReturns = useMemo(() => {
-    if (!view) return [];
-    let list = view.returns;
-    if (period === "today") {
-      const { start, end } = todayRange();
-      list = returnsInRange(list, start, end);
-    } else if (period === "month") {
-      const { start, end } = localMonthRange();
-      list = returnsInRange(list, start, end);
-    } else if (period === "custom") {
-      if (fromDate && toDate && fromDate > toDate) return [];
-      const start = fromDate ? new Date(`${fromDate}T00:00:00`) : undefined;
-      const end = toDate ? new Date(`${toDate}T00:00:00`) : undefined;
-      if (end) end.setDate(end.getDate() + 1);
-      list = list.filter((record) => {
-        const time = Date.parse(record.createdAtIso);
-        return (!start || time >= start.getTime()) && (!end || time < end.getTime());
-      });
-    }
-    if (method !== "all") list = list.filter((record) => record.paymentMethod === method);
-    return list;
-  }, [view, period, method, fromDate, toDate]);
+  const periodReceipts = useMemo(
+    () => recordsInPeriod(view?.receipts ?? [], period, fromDate, toDate),
+    [view, period, fromDate, toDate],
+  );
+  const periodReturns = useMemo(
+    () => recordsInPeriod(view?.returns ?? [], period, fromDate, toDate),
+    [view, period, fromDate, toDate],
+  );
+  const periodSupplierInvoices = useMemo(
+    () => recordsInPeriod(view?.supplierInvoices ?? [], period, fromDate, toDate),
+    [view, period, fromDate, toDate],
+  );
+  const filtered = useMemo(
+    () => method === "all" ? periodReceipts : periodReceipts.filter((r) => r.paymentMethod === method),
+    [periodReceipts, method],
+  );
+  const filteredReturns = useMemo(
+    () => method === "all" ? periodReturns : periodReturns.filter((record) => record.paymentMethod === method),
+    [periodReturns, method],
+  );
 
   const sold = useMemo(() => soldItems(filtered, filteredReturns), [filtered, filteredReturns]);
   const total = useMemo(() => salesTotal(filtered, filteredReturns), [filtered, filteredReturns]);
+  const netAfterSupplierPayments = salesAfterSupplierPayments(
+    salesTotal(periodReceipts, periodReturns),
+    supplierPaymentsTotal(periodSupplierInvoices),
+  );
   const average = useMemo(() => averageReceipt(filtered, filteredReturns), [filtered, filteredReturns]);
   const profit = useMemo(
     () => salesProfit(filtered, view?.products ?? [], filteredReturns),
@@ -161,7 +167,7 @@ export function SalesPage() {
       </div>
 
       {/* Totals of the filtered set */}
-      <section aria-label="إجماليات المبيعات" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section aria-label="إجماليات المبيعات" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <SummaryCard label="عدد الفواتير" amount={`${filtered.length}`} tone="brand" icon="receipt" />
         <SummaryCard label="صافي المبيعات" amount={formatEgp(total)} tone="pos" icon="chart" sub="بعد خصم المرتجعات المسجلة في الفترة" />
         <SummaryCard
@@ -175,6 +181,13 @@ export function SalesPage() {
           ].filter(Boolean).join(" · ") || "بعد خصم تكلفة الجملة المسجلة وقت البيع"}
         />
         <SummaryCard label="متوسط الفاتورة" amount={formatEgp(average)} tone="cash" icon="table" />
+        <SummaryCard
+          label="المتاح بعد مدفوعات الموردين"
+          amount={formatEgp(netAfterSupplierPayments)}
+          tone={netAfterSupplierPayments < 0 ? "neg" : "cash"}
+          icon="wallet"
+          sub={`للفترة المحددة وكل طرق الدفع · المدفوع للموردين ${formatEgp(supplierPaymentsTotal(periodSupplierInvoices))} · الآجل غير مخصوم`}
+        />
       </section>
 
       <div className="grid gap-6 xl:grid-cols-2">

@@ -13,6 +13,8 @@ import {
   recentShopInvoices,
   returnableQuantity,
   salesProfit,
+  salesAfterSupplierPayments,
+  supplierPaymentsTotal,
   removeLine,
   setLineQty,
   soldCount,
@@ -29,7 +31,7 @@ import {
   stockCostValue,
   totalAfterDiscount,
 } from "./index";
-import type { Product, Receipt, SaleReturn, ShopAsset, StockMove } from "./types";
+import type { Product, Receipt, SaleReturn, ShopAsset, StockMove, SupplierInvoice } from "./types";
 
 // ---------- fixtures ----------
 
@@ -256,6 +258,32 @@ describe("receipt totals & aggregates", () => {
     sold.lines[0]!.costPiastres = 60_00;
     const returned = saleReturn("return1", [["a", 1, 100, 70]]);
     expect(salesProfit([sold], [], [returned]).profitPiastres).toBe(50_00);
+  });
+});
+
+describe("supplier purchase payments", () => {
+  it("subtracts only amounts paid to suppliers, leaving invoice credit separate", () => {
+    const invoice: SupplierInvoice = {
+      id: "supplier-invoice-1",
+      number: 1,
+      supplierName: "مورد",
+      lines: [{
+        productId: "product-a",
+        name: "منتج",
+        barcode: "123",
+        qty: 2,
+        unitCostPiastres: 10_000,
+        lineTotalPiastres: 20_000,
+      }],
+      totalPiastres: 20_000,
+      paidPiastres: 15_000,
+      remainingPiastres: 5_000,
+      createdAtIso: "2026-10-02T12:00:00.000Z",
+    };
+
+    expect(supplierPaymentsTotal([invoice])).toBe(15_000);
+    expect(salesAfterSupplierPayments(50_000, supplierPaymentsTotal([invoice]))).toBe(35_000);
+    expect(salesTotal([receipt("r1", [["a", 1, 500]])])).toBe(50_000);
   });
 });
 

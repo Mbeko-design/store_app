@@ -1,5 +1,5 @@
 import { isWithin } from "../utils/dates";
-import type { PaymentMethod, Product, Receipt, ReceiptLine, SaleReturn } from "./types";
+import type { PaymentMethod, Product, Receipt, ReceiptLine, SaleReturn, SupplierInvoice } from "./types";
 
 /**
  * Sales/report math — derived from append-only receipts and return records.
@@ -93,6 +93,16 @@ export function recentShopInvoices(
 
 export function salesTotal(receipts: Receipt[], returns: SaleReturn[] = []): number {
   return receipts.reduce((sum, r) => sum + r.totalPiastres, 0) - returnsTotal(returns);
+}
+
+/** The part of supplier invoices actually paid; unpaid balances remain separate liabilities. */
+export function supplierPaymentsTotal(invoices: SupplierInvoice[]): number {
+  return invoices.reduce((sum, invoice) => sum + invoice.paidPiastres, 0);
+}
+
+/** Net sales less paid supplier invoices; this does not change the sales total itself. */
+export function salesAfterSupplierPayments(salesPiastres: number, paidPiastres: number): number {
+  return salesPiastres - paidPiastres;
 }
 
 export interface SalesProfit {

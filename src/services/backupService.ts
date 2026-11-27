@@ -1,5 +1,5 @@
 import type { Account, Operation } from "../accounting/types";
-import type { Product, Receipt, SaleReturn, ShopAsset, StockMove } from "../shop/types";
+import type { Product, Receipt, SaleReturn, ShopAsset, StockMove, SupplierInvoice, SupplierInvoiceLine } from "../shop/types";
 import { db, type ProfileRow, type SettingsRow } from "./db";
 
 const BACKUP_FORMAT = "basata-tech-backup";
@@ -17,6 +17,7 @@ export interface AppBackup {
     returns: SaleReturn[];
     stockMoves: StockMove[];
     shopAssets: ShopAsset[];
+    supplierInvoices: SupplierInvoice[];
     settings: SettingsRow[];
     profile: ProfileRow[];
   };
@@ -86,6 +87,32 @@ function isSaleReturn(value: unknown): value is SaleReturn {
     ["cash", "vodafone"].includes(String(value.paymentMethod)) && isString(value.createdAtIso);
 }
 
+function isSupplierInvoiceLine(value: unknown): value is SupplierInvoiceLine {
+  if (!isRecord(value) || !isString(value.productId) || !isString(value.name) || !isString(value.barcode) ||
+      !isNonNegativeInteger(value.qty) || value.qty < 1 ||
+      !isNonNegativeInteger(value.unitCostPiastres) || !isNonNegativeInteger(value.lineTotalPiastres)) {
+    return false;
+  }
+  return Number.isSafeInteger(value.unitCostPiastres * value.qty) &&
+    value.lineTotalPiastres === value.unitCostPiastres * value.qty;
+}
+
+function isSupplierInvoice(value: unknown): value is SupplierInvoice {
+  if (!isRecord(value) || !isString(value.id) || !isNonNegativeInteger(value.number) || value.number < 1 ||
+      !isString(value.supplierName) || value.supplierName.length < 1 || value.supplierName.length > 80 ||
+      (value.reference !== undefined && (!isString(value.reference) || value.reference.length > 80)) ||
+      !isArrayOf(value.lines, isSupplierInvoiceLine) || value.lines.length === 0 ||
+      !isNonNegativeInteger(value.totalPiastres) || value.totalPiastres < 1 ||
+      !isNonNegativeInteger(value.paidPiastres) ||
+      !isNonNegativeInteger(value.remainingPiastres) || !isString(value.createdAtIso)) {
+    return false;
+  }
+  const lineTotalPiastres = value.lines.reduce((sum, line) => sum + line.lineTotalPiastres, 0);
+  return Number.isSafeInteger(lineTotalPiastres) && value.totalPiastres === lineTotalPiastres &&
+    value.paidPiastres <= value.totalPiastres &&
+    value.remainingPiastres === value.totalPiastres - value.paidPiastres;
+}
+
 function isStockMove(value: unknown): value is StockMove {
   return isRecord(value) && isString(value.id) && isString(value.productId) &&
     ["in", "sale", "return", "adjust"].includes(String(value.type)) && Number.isSafeInteger(value.qty) &&
@@ -105,7 +132,9 @@ function isShopAsset(value: unknown): value is BackupShopAsset {
 }
 
 function isSettingsRow(value: unknown): value is SettingsRow {
-  return isRecord(value) && ["previewData", "receiptSeq", "returnSeq"].includes(String(value.key)) && isString(value.value);
+  return isRecord(value) &&
+    ["previewData", "receiptSeq", "returnSeq", "supplierInvoiceSeq"].includes(String(value.key)) &&
+    isString(value.value);
 }
 
 function isProfileRow(value: unknown): value is ProfileRow {
@@ -117,9 +146,9 @@ function isArrayOf<T>(value: unknown, guard: (item: unknown) => item is T): valu
 }
 
 export async function createBackup(): Promise<AppBackup> {
-  const [accounts, operations, products, receipts, returns, stockMoves, shopAssets, settings, profile] = await db.transaction(
+  const [accounts, operations, products, receipts, returns, stockMoves, shopAssets, supplierInvoices, settings, profile] = await db.transaction(
     "r",
-    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.settings, db.profile],
+    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.supplierInvoices, db.settings, db.profile],
     () => Promise.all([
       db.accounts.toArray(),
       db.operations.toArray(),
@@ -128,6 +157,7 @@ export async function createBackup(): Promise<AppBackup> {
       db.returns.toArray(),
       db.stockMoves.toArray(),
       db.shopAssets.toArray(),
+      db.supplierInvoices.toArray(),
       db.settings.toArray(),
       db.profile.toArray(),
     ]),
@@ -136,7 +166,7 @@ export async function createBackup(): Promise<AppBackup> {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     createdAtIso: new Date().toISOString(),
-    data: { accounts, operations, products, receipts, returns, stockMoves, shopAssets, settings, profile },
+    data: { accounts, operations, products, receipts, returns, stockMoves, shopAssets, supplierInvoices, settings, profile },
   };
 }
 
@@ -160,6 +190,7 @@ export function parseBackup(text: string): AppBackup {
       (data.returns !== undefined && !isArrayOf(data.returns, isSaleReturn)) ||
       !isArrayOf(data.stockMoves, isStockMove) ||
       !isArrayOf(data.shopAssets, isShopAsset) ||
+      (data.supplierInvoices !== undefined && !isArrayOf(data.supplierInvoices, isSupplierInvoice)) ||
       !isArrayOf(data.settings, isSettingsRow) ||
       !isArrayOf(data.profile, isProfileRow)) {
     throw new Error("invalid_backup_data");
@@ -177,6 +208,7 @@ export function parseBackup(text: string): AppBackup {
       returns: data.returns ?? [],
       stockMoves: data.stockMoves,
       shopAssets: data.shopAssets.map((asset) => ({ ...asset, owner: asset.owner ?? "fouad" })),
+      supplierInvoices: data.supplierInvoices ?? [],
       settings: data.settings,
       profile: data.profile,
     },
@@ -199,7 +231,7 @@ export async function downloadBackup(): Promise<void> {
 export async function restoreBackup(backup: AppBackup): Promise<void> {
   await db.transaction(
     "rw",
-    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.settings, db.profile],
+    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.supplierInvoices, db.settings, db.profile],
     async () => {
       await Promise.all([
         db.accounts.clear(),
@@ -209,6 +241,7 @@ export async function restoreBackup(backup: AppBackup): Promise<void> {
         db.returns.clear(),
         db.stockMoves.clear(),
         db.shopAssets.clear(),
+        db.supplierInvoices.clear(),
         db.settings.clear(),
         db.profile.clear(),
       ]);
@@ -219,6 +252,7 @@ export async function restoreBackup(backup: AppBackup): Promise<void> {
       if (backup.data.returns.length) await db.returns.bulkAdd(backup.data.returns);
       if (backup.data.stockMoves.length) await db.stockMoves.bulkAdd(backup.data.stockMoves);
       if (backup.data.shopAssets.length) await db.shopAssets.bulkAdd(backup.data.shopAssets);
+      if (backup.data.supplierInvoices.length) await db.supplierInvoices.bulkAdd(backup.data.supplierInvoices);
       if (backup.data.settings.length) await db.settings.bulkAdd(backup.data.settings);
       if (backup.data.profile.length) await db.profile.bulkAdd(backup.data.profile);
     },

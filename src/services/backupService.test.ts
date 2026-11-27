@@ -1,5 +1,7 @@
+import "fake-indexeddb/auto";
 import { describe, expect, it } from "vitest";
-import { parseBackup } from "./backupService";
+import { createBackup, parseBackup, restoreBackup } from "./backupService";
+import { db } from "./db";
 
 const emptyData = {
   accounts: [],
@@ -9,6 +11,7 @@ const emptyData = {
   returns: [],
   stockMoves: [],
   shopAssets: [],
+  supplierInvoices: [],
   settings: [],
   profile: [],
 };
@@ -35,16 +38,69 @@ describe("backup validation", () => {
           pricePiastres: 50000,
           createdAtIso: "2026-11-10T00:00:00.000Z",
         }],
+        supplierInvoices: [{
+          id: "supplier-invoice-1",
+          number: 1,
+          supplierName: "المورد الأول",
+          lines: [{
+            productId: "product-1",
+            name: "منتج",
+            barcode: "123",
+            qty: 2,
+            unitCostPiastres: 10000,
+            lineTotalPiastres: 20000,
+          }],
+          totalPiastres: 20000,
+          paidPiastres: 15000,
+          remainingPiastres: 5000,
+          createdAtIso: "2026-11-10T00:00:00.000Z",
+        }],
+        settings: [{ key: "supplierInvoiceSeq", value: "1" }],
       },
     }));
 
     expect(backup.data.shopAssets[0]?.owner).toBe("fouad");
     expect(backup.data.stockMoves[0]?.supplierName).toBe("المورد الأول");
+    expect(backup.data.supplierInvoices[0]).toMatchObject({
+      supplierName: "المورد الأول",
+      paidPiastres: 15000,
+      remainingPiastres: 5000,
+    });
+    expect(backup.data.settings[0]?.key).toBe("supplierInvoiceSeq");
+  });
+
+  it("backs up and restores supplier invoices with paid and due amounts", async () => {
+    const invoice = {
+      id: "supplier-invoice-roundtrip",
+      number: 1,
+      supplierName: "المورد",
+      lines: [{
+        productId: "product-1",
+        name: "منتج",
+        barcode: "123",
+        qty: 2,
+        unitCostPiastres: 10000,
+        lineTotalPiastres: 20000,
+      }],
+      totalPiastres: 20000,
+      paidPiastres: 12000,
+      remainingPiastres: 8000,
+      createdAtIso: "2026-11-10T00:00:00.000Z",
+    };
+    await db.supplierInvoices.put(invoice);
+
+    const backup = await createBackup();
+    expect(backup.data.supplierInvoices).toEqual([invoice]);
+    await db.supplierInvoices.clear();
+    await restoreBackup(backup);
+
+    await expect(db.supplierInvoices.toArray()).resolves.toEqual([invoice]);
   });
 
   it("accepts return records and defaults returns in an older backup to an empty list", () => {
     const legacy = { ...emptyData };
     delete (legacy as Partial<typeof emptyData>).returns;
+    delete (legacy as Partial<typeof emptyData>).supplierInvoices;
     const olderBackup = parseBackup(JSON.stringify({
       format: "basata-tech-backup",
       version: 1,
@@ -52,6 +108,7 @@ describe("backup validation", () => {
       data: legacy,
     }));
     expect(olderBackup.data.returns).toEqual([]);
+    expect(olderBackup.data.supplierInvoices).toEqual([]);
 
     const backup = parseBackup(JSON.stringify({
       format: "basata-tech-backup",
