@@ -13,6 +13,7 @@ import {
   todayRange,
   totalPieces,
   type CapitalBreakdown,
+  type DiscountCoupon,
   type Product,
   type Receipt,
   type SaleReturn,
@@ -28,6 +29,7 @@ import { listProducts } from "../services/productsService";
 import { allStockMoves, listReceipts } from "../services/receiptsService";
 import { listReturns } from "../services/returnsService";
 import { listSupplierInvoices } from "../services/supplierInvoicesService";
+import { listDiscountCoupons } from "../services/discountCouponsService";
 import { listFundContributions, listShopExpenses } from "../services/shopFinanceService";
 
 /**
@@ -58,6 +60,10 @@ export function useReturns(): SaleReturn[] | undefined {
 
 export function useSupplierInvoices(): SupplierInvoice[] | undefined {
   return useLiveQuery(() => listSupplierInvoices(), []);
+}
+
+export function useDiscountCoupons(): DiscountCoupon[] | undefined {
+  return useLiveQuery(() => listDiscountCoupons(), []);
 }
 
 export interface ShopView {

@@ -22,6 +22,7 @@ export function pageTitle(pathname: string): string {
   if (pathname === "/shop/inventory") return "المخزون";
   if (pathname === "/shop/sales") return "المبيعات";
   if (pathname === "/shop/expenses") return "المصروفات الشخصية";
+  if (pathname === "/shop/coupons") return "كوبونات الخصم";
   if (pathname === "/shop/returns") return "المرتجعات";
   return "بساطه تك";
 }

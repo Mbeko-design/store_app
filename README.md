@@ -44,10 +44,12 @@ encrypted cloud backup uses Vercel Functions/Blob and Google Drive.
 | 8 | الإعدادات (Settings) | `/settings` | profile, list items (unimplemented ⇒ disabled "قريباً"), preference cards, data/storage |
 | 9 | لوحة المتجر (Shop dashboard) | `/shop` | stock value, sales snapshot, restock alerts, recent sale and return invoices |
 | 10 | المنتجات (Products) | `/shop/products` | register by **barcode scan**, edit name/price, stock shortcuts, search |
-| 11 | نقطة البيع (POS) | `/shop/pos` | scan → cart → save receipt; unknown barcode opens registration (prefilled) |
+| 11 | نقطة البيع (POS) | `/shop/pos` | scan products or coupons → cart → save receipt; unknown product barcode opens registration |
 | 12 | المخزون (Inventory) | `/shop/inventory` | stock levels, stock-in (إدخال), physical count (جرد), low/out filters |
 | 13 | المبيعات (Sales) | `/shop/sales` | receipts (expandable lines), net sales and sold-items report, period/payment filters |
-| 14 | المرتجعات (Returns) | `/shop/returns` | scan/search sold products, partial returns, return history and date/payment filters |
+| 14 | المصروفات الشخصية (Expenses) | `/shop/expenses` | Fouad/Saad/shop expenses and supply-fund contributions, included in profit |
+| 15 | كوبونات الخصم (Coupons) | `/shop/coupons` | generate unique one-use discount barcodes and print framed A4 sheets |
+| 16 | المرتجعات (Returns) | `/shop/returns` | scan/search sold products, partial returns, return history and date/payment filters |
 
 Responsive: right-side **brand-red sidebar on desktop** (labelled sections «إدارة الكاش» / «إدارة المتجر»), collapsible
 drawer on tablet, compact header + **bottom navigation on mobile** (الرئيسية / الحسابات / المتجر /
@@ -164,8 +166,14 @@ and its own pure module (`src/shop/`). Shop activity **never touches** the Vodaf
 - Scanning an already-registered barcode opens a stock-in shortcut instead of failing; duplicates
   are blocked on submit.
 - **POS:** scan → cart line (re-scan increments qty, clamped to stock) → payment method
-  (نقدًا / فودافون كاش), optional fixed discount amount in EGP → save. The discount amount and
-  net total are stored on the receipt. An **unknown barcode opens the registration dialog prefilled**.
+  (نقدًا / فودافون كاش), optional fixed discount amount in EGP or one coupon → save. Coupon discounts
+  may be fixed EGP amounts or percentages; each coupon is accepted once and at most one coupon is
+  allowed per receipt. Coupon use is committed atomically with the receipt and is included in backups.
+  An **unknown product barcode opens the registration dialog prefilled**.
+- **Discount coupons:** choose البان شرف or مستر جنيه, discount type/value, and quantity. The app
+  generates unique `CPN-` Code 128 barcodes and lays out 12 black-framed coupons per A4 page.
+  Printing and redemption are handled by this app; coupons are not synchronized to external POS
+  systems. The `CPN-` barcode prefix is reserved for coupons.
 - **Stock-in:** optionally record the supplier name with each incoming stock movement.
 - **Supplier invoices:** record the supplier, items, unit costs, and amount paid when receiving
   stock. The remaining balance stays as supplier credit. Sales reports show net sales after
@@ -195,7 +203,7 @@ stock = Σ(stock-in) + Σ(returns) + Σ(corrections, signed) − Σ(sales)
 ### Receipts
 
 - Append-only, **sequential numbers** (`settings.receiptSeq`), lines snapshot name/price/barcode
-  and wholesale cost at sale time; an optional fixed discount amount is recorded with the
+  and wholesale cost at sale time; an optional fixed discount amount or coupon is recorded with the
   pre-discount subtotal and final total, all in integer piastres.
 - Stock is re-checked **inside the save transaction** (UI checks are UX only) — an over-stock
   scan can never write a receipt.
@@ -342,7 +350,8 @@ token; reconnect Google Drive afterward.
    are isolated in `src/accounting/` so a rule change is a one-file change (plus tests).
 8. **Shop v1:** receipts are append-only (no delete — fix stock via جرد); profit is gross and
    estimated when legacy cost snapshots are unavailable; product barcode is immutable after
-   registration; no barcode-label printing; shop data is never synced to the money ledger.
+   registration; shop data is never synced to the money ledger. Coupons are redeemable only by this
+   app's POS and are not integrated with either external shop's cash register.
 
 ---
 

@@ -1,4 +1,4 @@
-import { PAYMENT_LABEL, type Receipt } from "../shop/types";
+import { COUPON_STORE_LABEL, PAYMENT_LABEL, type Receipt } from "../shop/types";
 import { formatDateTime, formatEgp } from "./format";
 
 export function reserveReceiptPrintWindow(): Window | null {
@@ -20,6 +20,9 @@ export function receiptPrintHtml(receipt: Receipt): string {
     ? `<div class="summary-row"><span>قبل الخصم</span><strong>${escapeHtml(formatEgp(subtotalPiastres))}</strong></div>
        <div class="summary-row"><span>قيمة الخصم</span>
        <strong>−${escapeHtml(formatEgp(receipt.discountPiastres))}</strong></div>`
+    : "";
+  const couponRow = receipt.couponCode && receipt.couponStore
+    ? `<div class="summary-row"><span>كوبون ${escapeHtml(COUPON_STORE_LABEL[receipt.couponStore])}</span><strong>${escapeHtml(receipt.couponCode)}</strong></div>`
     : "";
   const rows = receipt.lines
     .map(
@@ -75,6 +78,7 @@ export function receiptPrintHtml(receipt: Receipt): string {
           </div>
           <ul class="lines">${rows}</ul>
           ${discountRow}
+          ${couponRow}
           <div class="total"><span>الإجمالي</span><span>${escapeHtml(formatEgp(receipt.totalPiastres))}</span></div>
           <p class="thanks">شكرًا لزيارتكم</p>
         </main>

@@ -135,6 +135,49 @@ describe("backup validation", () => {
     await expect(db.fundContributions.toArray()).resolves.toEqual([contribution]);
   });
 
+  it("backs up and restores coupon batches and accepts older backups without them", async () => {
+    const coupons = [
+      {
+        id: "coupon-available",
+        batchId: "batch-1",
+        code: "CPN-AAAAAAAAAAAAAAAA",
+        store: "alban_sharaf" as const,
+        status: "available" as const,
+        discountType: "fixed" as const,
+        discountPiastres: 2500,
+        createdAtIso: "2026-11-10T00:00:00.000Z",
+      },
+      {
+        id: "coupon-redeemed",
+        batchId: "batch-1",
+        code: "CPN-BBBBBBBBBBBBBBBB",
+        store: "mr_giny" as const,
+        status: "redeemed" as const,
+        discountType: "percent" as const,
+        discountPercent: 10,
+        createdAtIso: "2026-11-10T00:00:00.000Z",
+        redeemedAtIso: "2026-11-11T00:00:00.000Z",
+        redeemedReceiptId: "receipt-1",
+      },
+    ];
+    await db.discountCoupons.bulkPut(coupons);
+
+    const backup = await createBackup();
+    expect(backup.data.discountCoupons).toEqual(coupons);
+    const parsed = parseBackup(JSON.stringify(backup));
+    await db.discountCoupons.clear();
+    await restoreBackup(parsed);
+    await expect(db.discountCoupons.toArray()).resolves.toEqual(coupons);
+
+    const olderBackup = parseBackup(JSON.stringify({
+      format: "basata-tech-backup",
+      version: 1,
+      createdAtIso: "2026-11-10T00:00:00.000Z",
+      data: emptyData,
+    }));
+    expect(olderBackup.data.discountCoupons).toEqual([]);
+  });
+
   it("accepts return records and defaults returns in an older backup to an empty list", () => {
     const legacy = { ...emptyData };
     delete (legacy as Partial<typeof emptyData>).returns;

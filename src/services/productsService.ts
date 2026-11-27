@@ -1,5 +1,6 @@
 import type { Product, StockMove } from "../shop/types";
 import { stockOnHand } from "../shop/stock";
+import { COUPON_CODE_PREFIX } from "../shop/coupons";
 import { createInternalBarcode, normalizeBarcode, parseStockInQty } from "../validation/shop";
 import { newId } from "../utils/labels";
 import { db } from "./db";
@@ -41,6 +42,7 @@ async function createUniqueInternalBarcode(): Promise<{ id: string; barcode: str
 
 export async function createProduct(input: CreateProductInput): Promise<Product> {
   const requestedBarcode = normalizeBarcode(input.barcode);
+  if (requestedBarcode.startsWith(COUPON_CODE_PREFIX)) throw new Error("reserved_coupon_barcode");
   const supplierName = input.supplierName?.trim();
   if (supplierName && supplierName.length > 80) throw new Error("invalid_supplier");
   return db.transaction("rw", db.products, db.stockMoves, async () => {

@@ -1,4 +1,5 @@
 import { parseAmountInput } from "./money";
+import { COUPON_CODE_PREFIX } from "../shop/coupons";
 
 /**
  * Shop form validation — barcode / product / stock / receipt rules.
@@ -50,6 +51,7 @@ export function validateProductForm(
 
   const barcode = normalizeBarcode(input.barcode);
   if (barcode && !isValidBarcode(barcode)) errors.barcode = "باركود غير صالح (3–40 رمزًا)";
+  else if (barcode.startsWith(COUPON_CODE_PREFIX)) errors.barcode = "بادئة CPN محجوزة لكوبونات الخصم";
   else if (barcode && existing.some((p) => p.barcode === barcode && p.id !== currentId)) {
     errors.barcode = "هذا الباركود مسجل لمنتج آخر";
   }

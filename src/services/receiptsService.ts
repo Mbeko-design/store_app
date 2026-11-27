@@ -1,8 +1,10 @@
 import {
   cartStockConflict,
   cartTotal,
+  couponDiscountPiastres,
   totalAfterDiscount,
   type CartLine,
+  type DiscountCoupon,
   type PaymentMethod,
   type Product,
   type Receipt,
@@ -18,6 +20,7 @@ export interface SaveReceiptInput {
   lines: CartLine[];
   paymentMethod: PaymentMethod;
   discountPiastres?: number;
+  couponId?: string;
 }
 
 const SEQ_KEY = "receiptSeq";
@@ -30,10 +33,12 @@ const SEQ_KEY = "receiptSeq";
 export async function saveReceipt(input: SaveReceiptInput): Promise<Receipt> {
   if (input.lines.length === 0) throw new Error("empty_receipt");
 
-  const discountPiastres = input.discountPiastres ?? 0;
-  if (!Number.isSafeInteger(discountPiastres) || discountPiastres < 0) throw new Error("invalid_discount");
-
-  return db.transaction("rw", db.products, db.receipts, db.stockMoves, db.settings, async () => {
+  return db.transaction("rw", db.products, db.receipts, db.stockMoves, db.settings, db.discountCoupons, async () => {
+    if (input.discountPiastres !== undefined &&
+        (!Number.isSafeInteger(input.discountPiastres) || input.discountPiastres < 0)) {
+      throw new Error("invalid_discount");
+    }
+    if (input.couponId && (input.discountPiastres ?? 0) > 0) throw new Error("coupon_manual_discount_conflict");
     // Snapshot stock for the referenced products, then re-validate the cart.
     const productIds = [...new Set(input.lines.map((l) => l.productId))];
     const stocks = new Map<string, number>();
@@ -53,6 +58,18 @@ export async function saveReceipt(input: SaveReceiptInput): Promise<Receipt> {
     const number = (seqRow ? Number(seqRow.value) || 0 : 0) + 1;
     const nowIso = new Date().toISOString();
     const subtotalPiastres = cartTotal(input.lines);
+    let coupon: DiscountCoupon | undefined;
+    if (input.couponId) {
+      coupon = await db.discountCoupons.get(input.couponId);
+      if (!coupon || coupon.status !== "available") throw new Error("coupon_not_available");
+    }
+    const discountPiastres = coupon
+      ? couponDiscountPiastres(coupon, subtotalPiastres)
+      : input.discountPiastres ?? 0;
+    if (!Number.isSafeInteger(discountPiastres) || discountPiastres < 0) throw new Error("invalid_discount");
+    if (discountPiastres > subtotalPiastres) {
+      throw new Error(coupon ? "coupon_discount_exceeds_subtotal" : "invalid_discount");
+    }
     const totalPiastres = totalAfterDiscount(subtotalPiastres, discountPiastres);
     const receipt: Receipt = {
       id: newId(),
@@ -65,6 +82,13 @@ export async function saveReceipt(input: SaveReceiptInput): Promise<Receipt> {
         ? {
             subtotalPiastres,
             discountPiastres,
+          }
+        : {}),
+      ...(coupon
+        ? {
+            couponId: coupon.id,
+            couponCode: coupon.code,
+            couponStore: coupon.store,
           }
         : {}),
       totalPiastres,
@@ -82,6 +106,14 @@ export async function saveReceipt(input: SaveReceiptInput): Promise<Receipt> {
 
     await db.receipts.put(receipt);
     await db.stockMoves.bulkPut(moves);
+    if (coupon) {
+      await db.discountCoupons.put({
+        ...coupon,
+        status: "redeemed",
+        redeemedAtIso: nowIso,
+        redeemedReceiptId: receipt.id,
+      });
+    }
     await db.settings.put({ key: SEQ_KEY, value: String(number) });
     return receipt;
   });

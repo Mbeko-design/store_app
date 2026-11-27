@@ -48,6 +48,12 @@ describe("validateProductForm", () => {
     ).toBeUndefined();
   });
 
+  it("reserves the coupon barcode prefix for generated coupons", () => {
+    expect(
+      validateProductForm({ barcode: "CPN-MY-PRODUCT", name: "x", priceEgp: "10", costEgp: "5" }, []).errors.barcode,
+    ).toMatch(/محجوزة/);
+  });
+
   it("allows an empty barcode for internal generation and reports other required fields", () => {
     const { errors } = validateProductForm({ barcode: "", name: "", priceEgp: "0", costEgp: "" }, []);
     expect(errors.barcode).toBeUndefined();

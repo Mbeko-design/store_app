@@ -9,6 +9,7 @@ import type {
   ShopFundContribution,
   StockMove,
   SupplierInvoice,
+  DiscountCoupon,
 } from "../shop/types";
 
 /**
@@ -41,6 +42,7 @@ class CashyDB extends Dexie {
   supplierInvoices!: Table<SupplierInvoice, string>;
   shopExpenses!: Table<ShopExpense, string>;
   fundContributions!: Table<ShopFundContribution, string>;
+  discountCoupons!: Table<DiscountCoupon, string>;
 
   constructor() {
     super("cashy");
@@ -95,6 +97,9 @@ class CashyDB extends Dexie {
     this.version(7).stores({
       shopExpenses: "id, category, createdAtIso",
       fundContributions: "id, createdAtIso",
+    });
+    this.version(8).stores({
+      discountCoupons: "id, &code, batchId, store, status, createdAtIso",
     });
   }
 }

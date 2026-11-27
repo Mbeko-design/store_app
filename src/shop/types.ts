@@ -61,6 +61,9 @@ export interface Receipt {
   /** @deprecated New receipts use a fixed discount amount. */
   discountPercent?: number;
   discountPiastres?: number;
+  couponId?: string;
+  couponCode?: string;
+  couponStore?: CouponStore;
   totalPiastres: number; // final total after discount
   paymentMethod: PaymentMethod;
   createdAtIso: string;
@@ -139,6 +142,30 @@ export interface ShopFundContribution {
   note?: string;
   createdAtIso: string;
 }
+
+export type CouponStore = "alban_sharaf" | "mr_giny";
+export type CouponStatus = "available" | "redeemed";
+
+interface DiscountCouponBase {
+  id: string;
+  batchId: string;
+  code: string;
+  store: CouponStore;
+  status: CouponStatus;
+  createdAtIso: string;
+  redeemedAtIso?: string;
+  redeemedReceiptId?: string;
+}
+
+export type DiscountCoupon = DiscountCouponBase & (
+  | { discountType: "fixed"; discountPiastres: number }
+  | { discountType: "percent"; discountPercent: number }
+);
+
+export const COUPON_STORE_LABEL: Record<CouponStore, string> = {
+  alban_sharaf: "البان شرف",
+  mr_giny: "مستر جنيه",
+};
 
 /** Stock status — icon + word in the UI, never color alone. */
 export type StockStatus = "out" | "low" | "ok";

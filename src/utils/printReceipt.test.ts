@@ -42,4 +42,14 @@ describe("80 mm receipt print layout", () => {
     expect(html).not.toContain("SAVE10");
     expect(html).toContain("225 جنيه");
   });
+
+  it("includes the redeemed coupon in the printed receipt", () => {
+    const html = receiptPrintHtml({
+      ...example,
+      couponCode: "CPN-0123456789ABCDEF",
+      couponStore: "mr_giny",
+    });
+    expect(html).toContain("كوبون مستر جنيه");
+    expect(html).toContain("CPN-0123456789ABCDEF");
+  });
 });

@@ -21,6 +21,7 @@ import {
   todayRange,
   type PaymentMethod,
   type Receipt,
+  COUPON_STORE_LABEL,
 } from "../shop";
 import { localMonthRange } from "../utils/dates";
 import { formatEgp, formatDateTime, formatTime } from "../utils/format";
@@ -299,6 +300,12 @@ export function SalesPage() {
                               <span className="bidi">{formatEgp(r.totalPiastres)}</span>
                             </div>
                           </div>
+                        )}
+                        {r.couponCode && r.couponStore && (
+                          <p className="mt-3 border-t border-line pt-3 text-sm">
+                            كوبون {COUPON_STORE_LABEL[r.couponStore]}:{" "}
+                            <span dir="ltr" className="font-mono">{r.couponCode}</span>
+                          </p>
                         )}
                         <div className="mt-3 flex justify-end">
                           <ReceiptPrintButton receipt={r} />

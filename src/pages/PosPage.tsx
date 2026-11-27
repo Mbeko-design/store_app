@@ -3,16 +3,22 @@ import {
   addToCart,
   cartCount,
   cartTotal,
+  couponDiscountPiastres,
+  COUPON_CODE_PREFIX,
+  COUPON_STORE_LABEL,
+  normalizeCouponCode,
   removeLine,
   setLineQty,
   totalAfterDiscount,
   type CartLine,
+  type DiscountCoupon,
   type PaymentMethod,
   type Product,
   type Receipt,
 } from "../shop";
 import { PAYMENT_LABEL } from "../shop/types";
 import { findByBarcode } from "../services/productsService";
+import { findCouponByCode } from "../services/discountCouponsService";
 import { isValidBarcode } from "../validation/shop";
 import { saveReceipt } from "../services/receiptsService";
 import { useShopView } from "../hooks/useShop";
@@ -45,6 +51,8 @@ export function PosPage() {
   const [method, setMethod] = useState<PaymentMethod>("cash");
   const [discountAmount, setDiscountAmount] = useState("");
   const [discountError, setDiscountError] = useState<string | undefined>();
+  const [appliedCoupon, setAppliedCoupon] = useState<DiscountCoupon | null>(null);
+  const [couponError, setCouponError] = useState<string | undefined>();
   const [scanError, setScanError] = useState<string | undefined>();
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<Receipt | null>(null);
@@ -69,15 +77,29 @@ export function PosPage() {
   const subtotalPiastres = cartTotal(cart);
   const parsedDiscount = discountAmount.trim() ? parseAmountInput(discountAmount) : undefined;
   const discountPiastres = parsedDiscount?.ok ? parsedDiscount.piastres : 0;
-  const discountTooLarge = discountPiastres > subtotalPiastres;
-  const finalTotalPiastres = discountTooLarge ? 0 : totalAfterDiscount(subtotalPiastres, discountPiastres);
+  let couponDiscount = 0;
+  let couponIssue: string | undefined;
+  if (appliedCoupon && cart.length > 0) {
+    try {
+      couponDiscount = couponDiscountPiastres(appliedCoupon, subtotalPiastres);
+    } catch (err) {
+      couponIssue = err instanceof Error && err.message === "coupon_discount_exceeds_subtotal"
+        ? "إجمالي الفاتورة أقل من قيمة هذا الكوبون"
+        : "تعذر احتساب خصم الكوبون";
+    }
+  }
+  const activeDiscountPiastres = appliedCoupon ? couponDiscount : discountPiastres;
+  const discountTooLarge = appliedCoupon ? Boolean(couponIssue) : discountPiastres > subtotalPiastres;
+  const finalTotalPiastres = discountTooLarge ? subtotalPiastres : totalAfterDiscount(subtotalPiastres, activeDiscountPiastres);
   const discountInputError =
-    discountError ??
-    (discountAmount.trim() && parsedDiscount && !parsedDiscount.ok
-      ? parsedDiscount.error
-      : discountTooLarge
-        ? "قيمة الخصم لا يمكن أن تكون أكبر من إجمالي الفاتورة"
-        : undefined);
+    appliedCoupon
+      ? couponError ?? couponIssue
+      : discountError ??
+        (discountAmount.trim() && parsedDiscount && !parsedDiscount.ok
+          ? parsedDiscount.error
+          : discountTooLarge
+            ? "قيمة الخصم لا يمكن أن تكون أكبر من إجمالي الفاتورة"
+            : undefined);
 
   const addProduct = (product: Product) => {
     setScanValue("");
@@ -92,6 +114,8 @@ export function PosPage() {
       setSaved(null);
       setDiscountAmount("");
       setDiscountError(undefined);
+      setAppliedCoupon(null);
+      setCouponError(undefined);
     }
 
     const res = addToCart(baseCart, product, stockOf(product.id));
@@ -106,17 +130,55 @@ export function PosPage() {
   const onScan = async (query: string) => {
     if (!view) return;
     setScanError(undefined);
+    const normalizedQuery = normalizeCouponCode(query);
+    if (normalizedQuery.startsWith(COUPON_CODE_PREFIX)) {
+      let coupon;
+      try {
+        coupon = await findCouponByCode(normalizedQuery);
+      } catch (err) {
+        console.error("coupon lookup failed:", err);
+        setScanError("تعذر التحقق من الكوبون — حاول مرة أخرى");
+        return;
+      }
+      if (!coupon) {
+        const product = await findByBarcode(query).catch(() => undefined);
+        if (product) {
+          addProduct(product);
+          return;
+        }
+        setScanError("هذا الكوبون غير مسجل في النظام");
+        return;
+      }
+      if (coupon.status !== "available") {
+        setScanError("هذا الكوبون مستخدم بالفعل");
+        return;
+      }
+      if (appliedCoupon) {
+        setScanError("يسمح بكوبون واحد فقط لكل فاتورة");
+        return;
+      }
+      setAppliedCoupon(coupon);
+      setCouponError(undefined);
+      setDiscountAmount("");
+      setDiscountError(undefined);
+      setScanValue("");
+      if (saved) {
+        setSaved(null);
+        setCart([]);
+      }
+      return;
+    }
     const product = await findByBarcode(query).catch(() => undefined);
     if (product) {
       addProduct(product);
       return;
     }
 
-    const normalizedQuery = query.trim().toLocaleLowerCase();
+    const lowerQuery = query.trim().toLocaleLowerCase();
     const hasSuggestions = view.rows.some(
       ({ product: item }) =>
-        item.name.toLocaleLowerCase().includes(normalizedQuery) ||
-        item.barcode.toLocaleLowerCase().startsWith(normalizedQuery),
+        item.name.toLocaleLowerCase().includes(lowerQuery) ||
+        item.barcode.toLocaleLowerCase().startsWith(lowerQuery),
     );
     if (hasSuggestions) return;
 
@@ -130,7 +192,12 @@ export function PosPage() {
 
   const submit = async () => {
     if (saving || cart.length === 0) return; // double-submit guard
-    if (discountAmount.trim() && (!parsedDiscount?.ok || parsedDiscount.piastres > subtotalPiastres)) {
+    if (appliedCoupon && couponError) return;
+    if (appliedCoupon && couponIssue) {
+      setCouponError(couponIssue);
+      return;
+    }
+    if (!appliedCoupon && discountAmount.trim() && (!parsedDiscount?.ok || parsedDiscount.piastres > subtotalPiastres)) {
       setDiscountError(
         parsedDiscount && !parsedDiscount.ok
           ? parsedDiscount.error
@@ -144,11 +211,13 @@ export function PosPage() {
       const receipt = await saveReceipt({
         lines: cart,
         paymentMethod: method,
-        ...(discountPiastres > 0 ? { discountPiastres } : {}),
+        ...(appliedCoupon ? { couponId: appliedCoupon.id } : discountPiastres > 0 ? { discountPiastres } : {}),
       });
       setSaved(receipt);
       setCart([]);
       setDiscountAmount("");
+      setAppliedCoupon(null);
+      setCouponError(undefined);
       setScanError(undefined);
       toast.success(`تم حفظ الفاتورة رقم ${receipt.number}`);
       focusScan();
@@ -156,6 +225,10 @@ export function PosPage() {
       const code = err instanceof Error ? err.message : "";
       if (code === "invalid_discount") {
         setDiscountError("قيمة الخصم غير صحيحة أو أكبر من إجمالي الفاتورة");
+      } else if (code === "coupon_not_available") {
+        setCouponError("هذا الكوبون لم يعد متاحًا؛ أزله أو استخدم كوبونًا آخر");
+      } else if (code === "coupon_discount_exceeds_subtotal") {
+        setCouponError("إجمالي الفاتورة أقل من قيمة هذا الكوبون");
       } else if (code === "insufficient_stock" || code === "product_missing" || code === "product_archived") {
         toast.error(
           code === "product_archived"
@@ -175,6 +248,8 @@ export function PosPage() {
     setCart([]);
     setDiscountAmount("");
     setDiscountError(undefined);
+    setAppliedCoupon(null);
+    setCouponError(undefined);
     setScanError(undefined);
     focusScan();
   };
@@ -200,7 +275,7 @@ export function PosPage() {
           placeholder="امسح الباركود أو ابحث بالاسم/أول أرقام الباركود…"
         />
         <p className="mt-2 text-xs text-ink-3">
-          امسح الباركود كاملًا لإضافة المنتج، أو ابحث بالاسم أو بداية الباركود واختر المنتج من النتائج.
+          امسح باركود المنتج لإضافته أو امسح كوبون الخصم لتطبيقه، ويمكنك البحث بالاسم أو بداية باركود المنتج.
         </p>
 
         {searchResults.length > 0 && (
@@ -363,22 +438,48 @@ export function PosPage() {
 
       {/* Payment + save */}
       <section aria-label="الدفع والحفظ" className="rounded-lg border border-line bg-card p-4 shadow-card">
-        <div className="mb-4 max-w-sm">
-          <Field label="قيمة الخصم بالجنيه (اختياري)" htmlFor="discount-amount" error={discountInputError} hint="اتركها فارغة بدون خصم">
-            <input
-              id="discount-amount"
-              type="text"
-              inputMode="decimal"
-              value={discountAmount}
-              onChange={(event) => {
-                setDiscountAmount(event.target.value);
-                setDiscountError(undefined);
+        {appliedCoupon ? (
+          <div className="mb-4 flex flex-wrap items-center gap-3 rounded-md border border-pos-line bg-pos-bg p-3">
+            <div className="min-w-0 flex-1">
+              <p className="font-bold text-pos">
+                {COUPON_STORE_LABEL[appliedCoupon.store]} ·{" "}
+                {appliedCoupon.discountType === "fixed"
+                  ? `خصم ${formatEgp(appliedCoupon.discountPiastres)}`
+                  : `خصم ${appliedCoupon.discountPercent}%`}
+              </p>
+              <p dir="ltr" className="mt-1 text-start font-mono text-xs text-ink-3">{appliedCoupon.code}</p>
+              {discountInputError && <p role="alert" className="mt-2 text-sm font-bold text-neg">{discountInputError}</p>}
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              className="h-9"
+              onClick={() => {
+                setAppliedCoupon(null);
+                setCouponError(undefined);
               }}
-              placeholder="مثال: 25"
-              className={inputCls}
-            />
-          </Field>
-        </div>
+            >
+              إزالة الكوبون
+            </Button>
+          </div>
+        ) : (
+          <div className="mb-4 max-w-sm">
+            <Field label="قيمة الخصم بالجنيه (اختياري)" htmlFor="discount-amount" error={discountInputError} hint="اتركها فارغة بدون خصم">
+              <input
+                id="discount-amount"
+                type="text"
+                inputMode="decimal"
+                value={discountAmount}
+                onChange={(event) => {
+                  setDiscountAmount(event.target.value);
+                  setDiscountError(undefined);
+                }}
+                placeholder="مثال: 25"
+                className={inputCls}
+              />
+            </Field>
+          </div>
+        )}
 
         <div>
           <span className="mb-2 block text-sm font-bold text-ink-2" id="pay-method-label">
@@ -408,7 +509,7 @@ export function PosPage() {
         </div>
 
         <div className="mt-4 space-y-2 border-t border-line pt-4">
-          {discountPiastres > 0 && (
+          {activeDiscountPiastres > 0 && (
             <>
               <div className="flex items-center justify-between gap-3 text-sm text-ink-2">
                 <span>قبل الخصم</span>
@@ -416,9 +517,9 @@ export function PosPage() {
               </div>
               <div className="flex items-center justify-between gap-3 text-sm font-bold text-pos">
                 <span>
-                  الخصم
+                  {appliedCoupon ? "خصم الكوبون" : "الخصم"}
                 </span>
-                <span className="bidi">−{formatEgp(discountPiastres)}</span>
+                <span className="bidi">−{formatEgp(activeDiscountPiastres)}</span>
               </div>
             </>
           )}

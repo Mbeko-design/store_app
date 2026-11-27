@@ -18,6 +18,7 @@ import { InventoryPage } from "./pages/InventoryPage";
 import { SalesPage } from "./pages/SalesPage";
 import { ReturnsPage } from "./pages/ReturnsPage";
 import { ExpensesPage } from "./pages/ExpensesPage";
+import { CouponsPage } from "./pages/CouponsPage";
 import { BackupSyncBridge } from "./components/BackupSyncBridge";
 
 /** Content (error-boundary wrapped). */
@@ -46,6 +47,7 @@ function RoutesContent() {
       <Route path="/shop/inventory" element={<InventoryPage />} />
       <Route path="/shop/sales" element={<SalesPage />} />
       <Route path="/shop/expenses" element={<ExpensesPage />} />
+      <Route path="/shop/coupons" element={<CouponsPage />} />
       <Route path="/shop/returns" element={<ReturnsPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
