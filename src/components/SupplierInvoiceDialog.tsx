@@ -1,20 +1,34 @@
 import { useEffect, useState } from "react";
 import { useProducts } from "../hooks/useShop";
-import type { Product } from "../shop/types";
-import { saveSupplierInvoice } from "../services/supplierInvoicesService";
+import { findByBarcode } from "../services/productsService";
+import { saveSupplierInvoice, type SupplierInvoiceLineInput } from "../services/supplierInvoicesService";
 import { parseAmountInput } from "../validation/money";
-import { egpToPiastres, piastresToEgp } from "../utils/money";
+import { normalizeBarcode } from "../validation/shop";
+import { piastresToEgp } from "../utils/money";
 import { formatEgp } from "../utils/format";
 import { Button } from "./Button";
+import { BarcodeInput } from "./BarcodeInput";
 import { Field, inputCls } from "./Field";
 import { Icon } from "./Icon";
 import { useToast } from "./Toast";
 
 interface InvoiceLineState {
   productId: string;
+  barcode: string;
+  name: string;
+  priceEgp: string;
   qty: string;
   costEgp: string;
 }
+
+const emptyLine = (): InvoiceLineState => ({
+  productId: "",
+  barcode: "",
+  name: "",
+  priceEgp: "",
+  qty: "1",
+  costEgp: "",
+});
 
 export function SupplierInvoiceDialog({
   open,
@@ -28,9 +42,7 @@ export function SupplierInvoiceDialog({
   const [supplierName, setSupplierName] = useState("");
   const [reference, setReference] = useState("");
   const [paidEgp, setPaidEgp] = useState("0");
-  const [lines, setLines] = useState<InvoiceLineState[]>([
-    { productId: "", qty: "1", costEgp: "" },
-  ]);
+  const [lines, setLines] = useState<InvoiceLineState[]>([emptyLine()]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -39,7 +51,7 @@ export function SupplierInvoiceDialog({
     setSupplierName("");
     setReference("");
     setPaidEgp("0");
-    setLines([{ productId: "", qty: "1", costEgp: "" }]);
+    setLines([emptyLine()]);
     setSaving(false);
     setError("");
   }, [open]);
@@ -51,6 +63,18 @@ export function SupplierInvoiceDialog({
     setError("");
   };
 
+  const scanBarcode = async (index: number, rawBarcode: string) => {
+    const barcode = normalizeBarcode(rawBarcode);
+    const product = products.find((item) => item.barcode === barcode) ?? await findByBarcode(barcode);
+    updateLine(index, {
+      barcode,
+      productId: product?.id ?? "",
+      name: product?.name ?? "",
+      priceEgp: "",
+      costEgp: product?.costPiastres ? String(piastresToEgp(product.costPiastres)) : "",
+    });
+  };
+
   const submit = async (event?: React.FormEvent) => {
     event?.preventDefault();
     if (saving) return;
@@ -59,12 +83,8 @@ export function SupplierInvoiceDialog({
       return;
     }
 
-    const parsedLines: Array<{ productId: string; qty: number; unitCostPiastres: number }> = [];
+    const parsedLines: SupplierInvoiceLineInput[] = [];
     for (const line of lines) {
-      if (!line.productId) {
-        setError("اختر المنتج لكل سطر");
-        return;
-      }
       if (!/^\d+$/.test(line.qty.trim()) || Number(line.qty) < 1) {
         setError("الكمية يجب أن تكون عددًا صحيحًا أكبر من صفر");
         return;
@@ -74,8 +94,33 @@ export function SupplierInvoiceDialog({
         setError(cost.error);
         return;
       }
+
+      const barcode = normalizeBarcode(line.barcode);
+      const matchedProduct = barcode ? await findByBarcode(barcode) : undefined;
+      if (matchedProduct?.archivedAtIso) {
+        setError("هذا المنتج مؤرشف؛ أعد تفعيله من المنتجات قبل إضافته للفاتورة");
+        return;
+      }
+      const productId = matchedProduct?.id ?? line.productId;
+      if (productId) {
+        parsedLines.push({ productId, barcode, qty: Number(line.qty), unitCostPiastres: cost.piastres });
+        continue;
+      }
+
+      const name = line.name.trim();
+      if (!name || name.length > 60) {
+        setError("أدخل اسم المنتج الجديد (بحد أقصى 60 حرفًا)");
+        return;
+      }
+      const price = parseAmountInput(line.priceEgp);
+      if (!price.ok) {
+        setError(`سعر بيع المنتج الجديد: ${price.error}`);
+        return;
+      }
       parsedLines.push({
-        productId: line.productId,
+        barcode,
+        name,
+        pricePiastres: price.piastres,
         qty: Number(line.qty),
         unitCostPiastres: cost.piastres,
       });
@@ -114,6 +159,16 @@ export function SupplierInvoiceDialog({
         setError("المبلغ المدفوع أكبر من إجمالي الفاتورة");
       } else if (err instanceof Error && err.message === "invalid_supplier") {
         setError("اسم المورد مطلوب وبحد أقصى 80 حرفًا");
+      } else if (err instanceof Error && err.message === "invalid_barcode") {
+        setError("الباركود غير صالح أو مخصص لكوبونات الخصم");
+      } else if (err instanceof Error && err.message === "duplicate_barcode") {
+        setError("هذا الباركود مسجل لمنتج آخر");
+      } else if (err instanceof Error && err.message === "product_archived") {
+        setError("هذا المنتج مؤرشف؛ أعد تفعيله من المنتجات قبل إضافته للفاتورة");
+      } else if (err instanceof Error && err.message === "invalid_product_name") {
+        setError("اسم المنتج الجديد مطلوب وبحد أقصى 60 حرفًا");
+      } else if (err instanceof Error && err.message === "invalid_product_price") {
+        setError("سعر بيع المنتج الجديد يجب أن يكون أكبر من صفر");
       } else {
         toast.error("تعذر تسجيل فاتورة المورد");
       }
@@ -123,12 +178,10 @@ export function SupplierInvoiceDialog({
   };
 
   const estimatedTotal = lines.reduce((sum, line) => {
-    const cost = line.costEgp.trim().replace(/[٬,]/g, "").replace(/[٫]/g, ".");
     const qty = Number(line.qty);
-    if (!/^\d+$/.test(line.qty.trim()) || qty < 1 || !cost) return sum;
-    const value = Number(cost);
-    if (!Number.isFinite(value) || value <= 0) return sum;
-    return sum + egpToPiastres(value) * qty;
+    const cost = parseAmountInput(line.costEgp);
+    if (!/^\d+$/.test(line.qty.trim()) || qty < 1 || !cost.ok) return sum;
+    return sum + cost.piastres * qty;
   }, 0);
 
   return (
@@ -160,33 +213,64 @@ export function SupplierInvoiceDialog({
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-extrabold">المنتجات</h3>
-              <Button type="button" variant="secondary" className="h-9" onClick={() => setLines((current) => [...current, { productId: "", qty: "1", costEgp: "" }])}>
+              <Button type="button" variant="secondary" className="h-9" onClick={() => setLines((current) => [...current, emptyLine()])}>
                 <Icon name="plus" size={14} />
                 إضافة منتج
               </Button>
             </div>
+            <p className="text-sm text-ink-3">امسح الباركود ثم Enter: المنتج الموجود سيُضاف إليه المخزون تلقائيًا، وغير المسجل يمكنك تسجيله من هنا.</p>
 
             {lines.map((line, index) => (
               <div key={index} className="grid gap-2 rounded-md border border-line p-3 sm:grid-cols-[1fr_90px_120px_40px]">
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-ink-2">المنتج</label>
-                  <select
-                    value={line.productId}
-                    onChange={(e) => {
-                      const productId = e.target.value;
-                      const product = products.find((item) => item.id === productId) as Product | undefined;
-                      updateLine(index, {
-                        productId,
-                        costEgp: product?.costPiastres ? String(piastresToEgp(product.costPiastres)) : line.costEgp,
+                <div className="space-y-2">
+                  <BarcodeInput
+                    id={`invoice-barcode-${index}`}
+                    label="باركود المنتج"
+                    hint="امسح الباركود ثم Enter للتعرف على المنتج الموجود"
+                    value={line.barcode}
+                    onValueChange={(barcode) => updateLine(index, {
+                      barcode,
+                      productId: "",
+                      name: "",
+                      priceEgp: "",
+                      costEgp: "",
+                    })}
+                    onScan={(barcode) => {
+                      void scanBarcode(index, barcode).catch(() => {
+                        setError("تعذر البحث عن الباركود؛ حاول مرة أخرى");
                       });
                     }}
-                    className={`${inputCls} px-2`}
-                  >
-                    <option value="">اختر منتجًا</option>
-                    {products.map((product) => (
-                      <option key={product.id} value={product.id}>{product.name}</option>
-                    ))}
-                  </select>
+                    clearOnScan={false}
+                  />
+                  {line.productId ? (
+                    <p className="rounded-md bg-pos-bg px-3 py-2 text-sm font-bold text-pos">
+                      منتج موجود: {line.name} — ستُضاف الكمية للمخزون
+                    </p>
+                  ) : (
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <Field label="اسم المنتج الجديد" htmlFor={`invoice-product-name-${index}`} required>
+                        <input
+                          id={`invoice-product-name-${index}`}
+                          value={line.name}
+                          maxLength={60}
+                          onChange={(e) => updateLine(index, { name: e.target.value })}
+                          placeholder="اسم المنتج"
+                          className={inputCls}
+                        />
+                      </Field>
+                      <Field label="سعر البيع" htmlFor={`invoice-product-price-${index}`} required>
+                        <input
+                          id={`invoice-product-price-${index}`}
+                          type="text"
+                          inputMode="decimal"
+                          value={line.priceEgp}
+                          onChange={(e) => updateLine(index, { priceEgp: e.target.value })}
+                          placeholder="جنيه"
+                          className={inputCls}
+                        />
+                      </Field>
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-bold text-ink-2">الكمية</label>
