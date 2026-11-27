@@ -87,6 +87,9 @@ export interface SaleReturn {
   number: number;
   /** Missing only on legacy returns created before source-receipt selection was required. */
   receiptId?: string;
+  /** Excluded from financial reports while retained for audit and stock history. */
+  voidedAtIso?: string;
+  voidReason?: string;
   lines: ReturnLine[];
   totalPiastres: number;
   paymentMethod: PaymentMethod;

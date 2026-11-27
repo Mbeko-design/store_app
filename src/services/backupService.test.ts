@@ -227,6 +227,8 @@ describe("backup validation", () => {
           totalPiastres: 2400,
           paymentMethod: "cash",
           note: "ملاحظة المرتجع",
+          voidedAtIso: "2026-11-11T00:00:00.000Z",
+          voidReason: "خطأ/تكرار إدخال",
           createdAtIso: "2026-11-10T00:00:00.000Z",
         }],
         stockMoves: [{
@@ -250,6 +252,10 @@ describe("backup validation", () => {
       lines: [{ discountPiastres: 100 }],
     });
     expect(backup.data.returns[0]).toMatchObject({ receiptId: "receipt-1", note: "ملاحظة المرتجع" });
+    expect(backup.data.returns[0]).toMatchObject({
+      voidedAtIso: "2026-11-11T00:00:00.000Z",
+      voidReason: "خطأ/تكرار إدخال",
+    });
     expect(backup.data.stockMoves[0]?.refReceiptId).toBe("receipt-1");
     expect(backup.data.stockMoves[0]?.refReturnId).toBe("return-1");
     expect(backup.data.settings[0]?.key).toBe("returnSeq");

@@ -19,7 +19,11 @@ import {
   type ReceiptLine,
   type SaleReturn,
 } from "../shop";
-import { saveReturn } from "../services/returnsService";
+import {
+  excludeLegacyReturnFromReports,
+  linkLegacyReturn,
+  saveReturn,
+} from "../services/returnsService";
 import { localMonthRange } from "../utils/dates";
 import { formatDateTime, formatEgp } from "../utils/format";
 
@@ -80,6 +84,10 @@ export function ReturnsPage() {
   const [note, setNote] = useState("");
   const [draft, setDraft] = useState<DraftLine[]>([]);
   const [saving, setSaving] = useState(false);
+  const [linkingReturnId, setLinkingReturnId] = useState("");
+  const [legacyReceiptId, setLegacyReceiptId] = useState("");
+  const [confirmingExcludeReturnId, setConfirmingExcludeReturnId] = useState("");
+  const [processingReturnId, setProcessingReturnId] = useState("");
 
   const sourceReceipt = view?.receipts.find((receipt) => receipt.id === receiptId);
   const remainingFor = (productId: string) =>
@@ -200,6 +208,41 @@ export function ReturnsPage() {
       }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const submitLegacyLink = async () => {
+    if (!linkingReturnId || !legacyReceiptId || processingReturnId) return;
+    setProcessingReturnId(linkingReturnId);
+    try {
+      await linkLegacyReturn(linkingReturnId, legacyReceiptId);
+      toast.success("تم ربط المرتجع بالفاتورة الأصلية");
+      setLinkingReturnId("");
+      setLegacyReceiptId("");
+    } catch (reason) {
+      const code = reason instanceof Error ? reason.message : "";
+      toast.error(
+        code === "legacy_return_amount_mismatch"
+          ? "لا يتطابق مبلغ المرتجع مع الفاتورة بعد الخصم؛ لم يتغير السجل."
+          : "تعذر ربط المرتجع. تحقق من الفاتورة والكمية.",
+      );
+    } finally {
+      setProcessingReturnId("");
+    }
+  };
+
+  const confirmExcludeLegacyReturn = async (record: SaleReturn) => {
+    if (processingReturnId) return;
+    setProcessingReturnId(record.id);
+    try {
+      await excludeLegacyReturnFromReports(record.id);
+      toast.success("تم استبعاد المرتجع من المبيعات والأرباح، مع الإبقاء على حركة المخزون");
+      setConfirmingExcludeReturnId("");
+    } catch (reason) {
+      console.error("legacy return exclusion failed:", reason);
+      toast.error("تعذر استبعاد المرتجع من التقارير");
+    } finally {
+      setProcessingReturnId("");
     }
   };
 
@@ -409,13 +452,21 @@ export function ReturnsPage() {
                     <p className="font-bold">مرتجع <span className="bidi">#{record.number}</span></p>
                     <p className="text-xs text-ink-3">{formatDateTime(record.createdAtIso)}</p>
                     <p className="text-xs text-ink-3">
-                      {record.receiptId
+                      {record.voidedAtIso
+                        ? "مستبعد من إجماليات المبيعات والأرباح — حركة المخزون محفوظة"
+                        : record.receiptId
                         ? `فاتورة البيع الأصلية #${view.receipts.find((receipt) => receipt.id === record.receiptId)?.number ?? "—"}`
                         : "مرتجع قديم غير مرتبط بفاتورة"}
                     </p>
                   </div>
                   <PaymentBadge method={record.paymentMethod} />
-                  <span className="bidi font-extrabold text-neg">−{formatEgp(record.totalPiastres)}</span>
+                  {record.voidedAtIso ? (
+                    <span className="bidi text-sm font-bold text-ink-3 line-through">
+                      {formatEgp(record.totalPiastres)} · مستبعد
+                    </span>
+                  ) : (
+                    <span className="bidi font-extrabold text-neg">−{formatEgp(record.totalPiastres)}</span>
+                  )}
                 </div>
                 <ul className="mt-3 space-y-1 border-t border-line pt-3 text-sm">
                   {record.lines.map((line) => (
@@ -433,6 +484,101 @@ export function ReturnsPage() {
                   ))}
                 </ul>
                 {record.note && <p className="mt-3 border-t border-line pt-3 text-sm text-ink-2">ملاحظة: {record.note}</p>}
+                {!record.receiptId && !record.voidedAtIso && (
+                  <div className="mt-3 border-t border-line pt-3">
+                    {linkingReturnId === record.id ? (
+                      <div className="flex flex-wrap items-end gap-2">
+                        <label className="min-w-56 flex-1 text-sm font-bold">
+                          الفاتورة الأصلية
+                          <select
+                            value={legacyReceiptId}
+                            onChange={(event) => setLegacyReceiptId(event.target.value)}
+                            className="mt-1 h-10 w-full rounded-md border border-line bg-card px-3 font-normal"
+                          >
+                            <option value="">اختر فاتورة البيع</option>
+                            {view.receipts.map((receipt) => (
+                              <option key={receipt.id} value={receipt.id}>
+                                #{receipt.number} · {formatDateTime(receipt.createdAtIso)} · {formatEgp(receipt.totalPiastres)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <Button
+                          type="button"
+                          onClick={submitLegacyLink}
+                          loading={processingReturnId === record.id}
+                          disabled={!legacyReceiptId}
+                        >
+                          ربط بالفاتورة
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => {
+                            setLinkingReturnId("");
+                            setLegacyReceiptId("");
+                          }}
+                          disabled={processingReturnId === record.id}
+                        >
+                          إلغاء
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          className="h-9 px-3 text-xs"
+                          onClick={() => {
+                            setLinkingReturnId(record.id);
+                            setLegacyReceiptId("");
+                            setConfirmingExcludeReturnId("");
+                          }}
+                        >
+                          ربط بالفاتورة الصحيحة
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="danger"
+                          className="h-9 px-3 text-xs"
+                          onClick={() => {
+                            setConfirmingExcludeReturnId(record.id);
+                            setLinkingReturnId("");
+                          }}
+                        >
+                          استبعاد من الحسابات
+                        </Button>
+                      </div>
+                    )}
+                    {confirmingExcludeReturnId === record.id && (
+                      <div className="mt-3 rounded-md border border-warn-line bg-warn-bg p-3">
+                        <p className="text-sm font-bold text-warn">
+                          سيُستبعد مبلغ المرتجع من صافي المبيعات والأرباح فقط. سيبقى السجل محفوظًا، ولن تتغير حركة القطع في المخزون.
+                        </p>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            variant="danger"
+                            className="h-9 px-3 text-xs"
+                            onClick={() => confirmExcludeLegacyReturn(record)}
+                            loading={processingReturnId === record.id}
+                          >
+                            تأكيد الاستبعاد المالي
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            className="h-9 px-3 text-xs"
+                            onClick={() => setConfirmingExcludeReturnId("")}
+                            disabled={processingReturnId === record.id}
+                          >
+                            رجوع
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </li>
             ))}
           </ul>

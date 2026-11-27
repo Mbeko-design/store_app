@@ -12,6 +12,7 @@ export interface SaveReturnInput {
 }
 
 const SEQ_KEY = "returnSeq";
+const LEGACY_VOID_REASON = "خطأ/تكرار إدخال؛ استبعاد مالي مع الإبقاء على حركة المخزون";
 
 /** Save a return and its stock-in moves atomically. */
 export async function saveReturn(input: SaveReturnInput): Promise<SaleReturn> {
@@ -98,6 +99,90 @@ export async function saveReturn(input: SaveReturnInput): Promise<SaleReturn> {
     await db.stockMoves.bulkPut(moves);
     await db.settings.put({ key: SEQ_KEY, value: String(number) });
     return record;
+  });
+}
+
+export async function linkLegacyReturn(returnId: string, receiptId: string): Promise<SaleReturn> {
+  if (!returnId || !receiptId) throw new Error("return_and_receipt_required");
+
+  return db.transaction("rw", db.receipts, db.returns, db.stockMoves, async () => {
+    const record = await db.returns.get(returnId);
+    if (!record) throw new Error("return_not_found");
+    if (record.receiptId) throw new Error("return_already_linked");
+    if (record.voidedAtIso) throw new Error("return_already_voided");
+
+    const [receipt, receipts, allReturns] = await Promise.all([
+      db.receipts.get(receiptId),
+      db.receipts.toArray(),
+      db.returns.toArray(),
+    ]);
+    if (!receipt) throw new Error("source_receipt_missing");
+    const otherReturns = allReturns.filter((item) => item.id !== record.id);
+    const returnedQtyByProduct = new Map<string, number>();
+    for (const other of otherReturns) {
+      if (other.receiptId !== receipt.id) continue;
+      for (const line of other.lines) {
+        returnedQtyByProduct.set(line.productId, (returnedQtyByProduct.get(line.productId) ?? 0) + line.qty);
+      }
+    }
+
+    const lines: ReturnLine[] = record.lines.map((line) => {
+      const sourceLine = receipt.lines.find((item) => item.productId === line.productId);
+      if (!sourceLine) throw new Error("product_not_in_source_receipt");
+      if (line.qty > returnableQuantityForReceipt(receipt.id, line.productId, receipts, otherReturns)) {
+        throw new Error("return_qty_exceeded");
+      }
+      const alreadyReturnedQty = returnedQtyByProduct.get(line.productId) ?? 0;
+      const discountPiastres = discountForReturnedQuantity(
+        receipt,
+        line.productId,
+        alreadyReturnedQty,
+        line.qty,
+      );
+      returnedQtyByProduct.set(line.productId, alreadyReturnedQty + line.qty);
+      return {
+        productId: sourceLine.productId,
+        barcode: sourceLine.barcode,
+        name: sourceLine.name,
+        pricePiastres: sourceLine.pricePiastres,
+        ...(sourceLine.costPiastres !== undefined ? { costPiastres: sourceLine.costPiastres } : {}),
+        qty: line.qty,
+        ...(discountPiastres > 0 ? { discountPiastres } : {}),
+      };
+    });
+
+    const totalPiastres = lines.reduce(
+      (sum, line) => sum + line.pricePiastres * line.qty - (line.discountPiastres ?? 0),
+      0,
+    );
+    if (!Number.isSafeInteger(totalPiastres)) throw new Error("invalid_return_total");
+    if (totalPiastres !== record.totalPiastres) throw new Error("legacy_return_amount_mismatch");
+
+    const linked: SaleReturn = { ...record, receiptId: receipt.id, lines, totalPiastres };
+    await db.returns.put(linked);
+    const moves = await db.stockMoves.where("refReturnId").equals(record.id).toArray();
+    if (moves.length) {
+      await db.stockMoves.bulkPut(moves.map((move) => ({ ...move, refReceiptId: receipt.id })));
+    }
+    return linked;
+  });
+}
+
+export async function excludeLegacyReturnFromReports(returnId: string): Promise<SaleReturn> {
+  if (!returnId) throw new Error("return_not_found");
+
+  return db.transaction("rw", db.returns, async () => {
+    const record = await db.returns.get(returnId);
+    if (!record) throw new Error("return_not_found");
+    if (record.receiptId) throw new Error("linked_return_cannot_be_excluded");
+    if (record.voidedAtIso) throw new Error("return_already_voided");
+    const excluded: SaleReturn = {
+      ...record,
+      voidedAtIso: new Date().toISOString(),
+      voidReason: LEGACY_VOID_REASON,
+    };
+    await db.returns.put(excluded);
+    return excluded;
   });
 }
 

@@ -14,6 +14,7 @@ import {
   recentShopInvoices,
   returnableQuantity,
   returnableQuantityForReceipt,
+  returnsTotal,
   salesProfit,
   salesAfterSupplierPayments,
   supplierPaymentsTotal,
@@ -338,6 +339,22 @@ describe("receipt totals & aggregates", () => {
     sold.lines[0]!.costPiastres = 60_00;
     const returned = saleReturn("return1", [["a", 1, 100, 70]]);
     expect(salesProfit([sold], [], [returned]).profitPiastres).toBe(50_00);
+  });
+
+  it("excludes a voided legacy return from financial reports", () => {
+    const sold = receipt("r1", [["a", 1, 100]]);
+    sold.lines[0]!.costPiastres = 60_00;
+    const excluded = {
+      ...saleReturn("return1", [["a", 1, 100, 60]]),
+      voidedAtIso: "2026-11-10T12:00:00.000Z",
+      voidReason: "خطأ إدخال",
+    };
+
+    expect(returnsTotal([excluded])).toBe(0);
+    expect(salesTotal([sold], [excluded])).toBe(10_000);
+    expect(salesProfit([sold], [], [excluded]).profitPiastres).toBe(4_000);
+    expect(soldItems([sold], [excluded])[0]).toMatchObject({ qty: 1, revenuePiastres: 10_000 });
+    expect(recentShopInvoices([sold], [excluded])).toHaveLength(1);
   });
 });
 

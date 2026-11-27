@@ -1,8 +1,8 @@
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { Receipt } from "../shop";
+import type { Receipt, SaleReturn } from "../shop";
 import { db } from "./db";
-import { saveReturn } from "./returnsService";
+import { excludeLegacyReturnFromReports, linkLegacyReturn, saveReturn } from "./returnsService";
 
 const receipt: Receipt = {
   id: "receipt-source",
@@ -98,5 +98,78 @@ describe("saveReturn", () => {
       paymentMethod: "cash",
     })).rejects.toThrow("return_qty_exceeded");
     await expect(db.returns.count()).resolves.toBe(0);
+  });
+});
+
+describe("legacy return reconciliation", () => {
+  const legacyReturn: SaleReturn = {
+    id: "legacy-return",
+    number: 5,
+    lines: [{
+      productId: "product-1",
+      barcode: "12345",
+      name: "منتج",
+      pricePiastres: 10_000,
+      costPiastres: 6000,
+      qty: 1,
+    }],
+    totalPiastres: 10_000,
+    paymentMethod: "cash",
+    createdAtIso: "2026-11-10T01:00:00.000Z",
+  };
+
+  it("links a legacy return to its source receipt without changing its matching refund", async () => {
+    await db.returns.put(legacyReturn);
+    await db.stockMoves.put({
+      id: "legacy-return-move",
+      productId: "product-1",
+      type: "return",
+      qty: 1,
+      refReturnId: legacyReturn.id,
+      createdAtIso: legacyReturn.createdAtIso,
+    });
+
+    const linked = await linkLegacyReturn(legacyReturn.id, receipt.id);
+
+    expect(linked).toMatchObject({ receiptId: receipt.id, totalPiastres: 10_000 });
+    await expect(db.stockMoves.get("legacy-return-move")).resolves.toMatchObject({
+      refReceiptId: receipt.id,
+      refReturnId: legacyReturn.id,
+    });
+  });
+
+  it("refuses to link a legacy return if the source discount changes its actual refund", async () => {
+    await db.receipts.put({
+      ...receipt,
+      subtotalPiastres: 20_000,
+      discountPiastres: 2000,
+      totalPiastres: 18_000,
+    });
+    await db.returns.put(legacyReturn);
+
+    await expect(linkLegacyReturn(legacyReturn.id, receipt.id)).rejects.toThrow("legacy_return_amount_mismatch");
+    const unchanged = await db.returns.get(legacyReturn.id);
+    expect(unchanged).not.toHaveProperty("receiptId");
+    expect(unchanged?.totalPiastres).toBe(10_000);
+  });
+
+  it("excludes an erroneous legacy return from financial reports but preserves its stock history", async () => {
+    await db.returns.put(legacyReturn);
+    await db.stockMoves.put({
+      id: "legacy-return-move",
+      productId: "product-1",
+      type: "return",
+      qty: 1,
+      refReturnId: legacyReturn.id,
+      createdAtIso: legacyReturn.createdAtIso,
+    });
+
+    const excluded = await excludeLegacyReturnFromReports(legacyReturn.id);
+
+    expect(excluded).toMatchObject({
+      voidReason: expect.stringContaining("استبعاد مالي"),
+    });
+    await expect(db.stockMoves.get("legacy-return-move")).resolves.toMatchObject({ qty: 1, type: "return" });
+    await expect(excludeLegacyReturnFromReports(legacyReturn.id)).rejects.toThrow("return_already_voided");
   });
 });

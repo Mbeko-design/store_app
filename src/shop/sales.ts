@@ -127,7 +127,10 @@ export function discountForReturnedQuantity(
 }
 
 export function returnsTotal(returns: SaleReturn[]): number {
-  return returns.reduce((sum, record) => sum + record.totalPiastres, 0);
+  return returns.reduce(
+    (sum, record) => sum + (record.voidedAtIso ? 0 : record.totalPiastres),
+    0,
+  );
 }
 
 export interface RecentShopInvoice {
@@ -158,7 +161,7 @@ export function recentShopInvoices(
       lineCount: receipt.lines.length,
       pieces: receipt.lines.reduce((sum, line) => sum + line.qty, 0),
     })),
-    ...returns.map((record): RecentShopInvoice => ({
+    ...returns.filter((record) => !record.voidedAtIso).map((record): RecentShopInvoice => ({
       id: record.id,
       kind: "return",
       number: record.number,
@@ -218,6 +221,7 @@ export function salesProfit(receipts: Receipt[], products: Product[], returns: S
   }
 
   for (const record of returns) {
+    if (record.voidedAtIso) continue;
     for (const line of record.lines) {
       if (line.costPiastres === undefined) {
         uncostedLineCount += 1;
@@ -281,6 +285,7 @@ export function soldItems(receipts: Receipt[], returns: SaleReturn[] = []): Sold
     }
   }
   for (const record of returns) {
+    if (record.voidedAtIso) continue;
     for (const line of record.lines) {
       let row = byId.get(line.productId);
       if (!row) {

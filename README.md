@@ -186,8 +186,9 @@ and its own pure module (`src/shop/`). Shop activity **never touches** the Vodaf
   Without an existing receipt the return is cancelled and no sales/profit deduction is recorded.
   The refund includes the original receipt discount allocated across its items, reduces net sales,
   and removes the returned item's corresponding profit from profit reports. Returned stock is added
-  back to inventory using the sale-time price/cost snapshot. Legacy returns created before receipt
-  selection remain unchanged in existing reports.
+  back to inventory using the sale-time price/cost snapshot. Legacy returns can be linked to their
+  original receipt when the actual refund matches; an erroneous unlinked legacy return can be
+  excluded from financial reports while preserving its stock history and audit record.
 - **Receipt printing:** print the saved invoice from POS or expand an invoice in Sales and
   reprint it. The receipt is formatted for 80 mm thermal rolls; choose the Xprinter and 80 mm
   paper in the browser print dialog (the exact paper option depends on its installed driver).

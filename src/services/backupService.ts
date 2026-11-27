@@ -112,6 +112,8 @@ function isSaleReturn(value: unknown): value is SaleReturn {
     isNonNegativeInteger(value.totalPiastres) &&
     ["cash", "vodafone"].includes(String(value.paymentMethod)) &&
     (value.receiptId === undefined || isString(value.receiptId)) &&
+    (value.voidedAtIso === undefined || isString(value.voidedAtIso)) &&
+    (value.voidReason === undefined || (isString(value.voidReason) && value.voidReason.length <= 200)) &&
     (value.note === undefined || (isString(value.note) && value.note.length <= 500)) &&
     isString(value.createdAtIso);
 }
