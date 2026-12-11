@@ -6,6 +6,8 @@ import type {
   ShopAsset,
   ShopExpense,
   ShopFundContribution,
+  ShopCashAccount,
+  ShopCashMove,
   StockMove,
   SupplierInvoice,
   SupplierInvoiceLine,
@@ -32,6 +34,8 @@ export interface AppBackup {
     supplierInvoices: SupplierInvoice[];
     shopExpenses: ShopExpense[];
     fundContributions: ShopFundContribution[];
+    shopCashAccounts: ShopCashAccount[];
+    shopCashMoves: ShopCashMove[];
     discountCoupons: DiscountCoupon[];
     settings: SettingsRow[];
     profile: ProfileRow[];
@@ -91,7 +95,8 @@ function isReceipt(value: unknown): value is Receipt {
     (value.couponStore === undefined || ["alban_sharaf", "mr_giny"].includes(String(value.couponStore))) &&
     (value.note === undefined || (isString(value.note) && value.note.length <= 500)) &&
     (value.updatedAtIso === undefined || isString(value.updatedAtIso)) &&
-    ["cash", "vodafone"].includes(String(value.paymentMethod)) && isString(value.createdAtIso);
+    ["cash", "vodafone", "instapay"].includes(String(value.paymentMethod)) &&
+    (value.cashAccountId === undefined || isString(value.cashAccountId)) && isString(value.createdAtIso);
 }
 
 function isReturnLine(value: unknown): boolean {
@@ -110,7 +115,8 @@ function isSaleReturn(value: unknown): value is SaleReturn {
   return isRecord(value) && isString(value.id) && isNonNegativeInteger(value.number) &&
     Array.isArray(value.lines) && value.lines.every(isReturnLine) &&
     isNonNegativeInteger(value.totalPiastres) &&
-    ["cash", "vodafone"].includes(String(value.paymentMethod)) &&
+    ["cash", "vodafone", "instapay"].includes(String(value.paymentMethod)) &&
+    (value.cashAccountId === undefined || isString(value.cashAccountId)) &&
     (value.receiptId === undefined || isString(value.receiptId)) &&
     (value.voidedAtIso === undefined || isString(value.voidedAtIso)) &&
     (value.voidReason === undefined || (isString(value.voidReason) && value.voidReason.length <= 200)) &&
@@ -179,6 +185,28 @@ function isFundContribution(value: unknown): value is ShopFundContribution {
     isString(value.createdAtIso);
 }
 
+function isShopCashAccount(value: unknown): value is ShopCashAccount {
+  return isRecord(value) && isString(value.id) &&
+    isString(value.name) && value.name.length > 0 && value.name.length <= 50 &&
+    (value.provider === "vodafone" || value.provider === "instapay") &&
+    isString(value.phone) && /^01[0125]\d{8}$/.test(value.phone) &&
+    isNonNegativeInteger(value.openingBalancePiastres) && isString(value.createdAtIso) &&
+    (value.archivedAtIso === undefined || isString(value.archivedAtIso));
+}
+
+function isShopCashMove(value: unknown): value is ShopCashMove {
+  return isRecord(value) && isString(value.id) &&
+    ["sale", "return", "withdraw", "deposit"].includes(String(value.kind)) &&
+    Number.isSafeInteger(value.cashDeltaPiastres) &&
+    Number.isSafeInteger(value.accountDeltaPiastres) &&
+    (value.accountId === undefined || isString(value.accountId)) &&
+    (value.receiptId === undefined || isString(value.receiptId)) &&
+    (value.returnId === undefined || isString(value.returnId)) &&
+    (value.customerLast4 === undefined || (isString(value.customerLast4) && /^\d{4}$/.test(value.customerLast4))) &&
+    (value.note === undefined || (isString(value.note) && value.note.length <= 200)) &&
+    isString(value.createdAtIso);
+}
+
 function isDiscountCoupon(value: unknown): value is DiscountCoupon {
   if (!isRecord(value) || !isString(value.id) || !isString(value.batchId) ||
       !isString(value.code) || !COUPON_CODE_PATTERN.test(value.code) ||
@@ -201,7 +229,7 @@ function isDiscountCoupon(value: unknown): value is DiscountCoupon {
 
 function isSettingsRow(value: unknown): value is SettingsRow {
   return isRecord(value) &&
-    ["previewData", "receiptSeq", "returnSeq", "supplierInvoiceSeq"].includes(String(value.key)) &&
+    ["previewData", "receiptSeq", "returnSeq", "supplierInvoiceSeq", "shopCashOpening", "shopCashOpeningDate", "shopCashStartedAt"].includes(String(value.key)) &&
     isString(value.value);
 }
 
@@ -214,9 +242,9 @@ function isArrayOf<T>(value: unknown, guard: (item: unknown) => item is T): valu
 }
 
 export async function createBackup(): Promise<AppBackup> {
-  const [accounts, operations, products, receipts, returns, stockMoves, shopAssets, supplierInvoices, shopExpenses, fundContributions, discountCoupons, settings, profile] = await db.transaction(
+  const [accounts, operations, products, receipts, returns, stockMoves, shopAssets, supplierInvoices, shopExpenses, fundContributions, shopCashAccounts, shopCashMoves, discountCoupons, settings, profile] = await db.transaction(
     "r",
-    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.supplierInvoices, db.shopExpenses, db.fundContributions, db.discountCoupons, db.settings, db.profile],
+    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.supplierInvoices, db.shopExpenses, db.fundContributions, db.shopCashAccounts, db.shopCashMoves, db.discountCoupons, db.settings, db.profile],
     () => Promise.all([
       db.accounts.toArray(),
       db.operations.toArray(),
@@ -228,6 +256,8 @@ export async function createBackup(): Promise<AppBackup> {
       db.supplierInvoices.toArray(),
       db.shopExpenses.toArray(),
       db.fundContributions.toArray(),
+      db.shopCashAccounts.toArray(),
+      db.shopCashMoves.toArray(),
       db.discountCoupons.toArray(),
       db.settings.toArray(),
       db.profile.toArray(),
@@ -248,6 +278,8 @@ export async function createBackup(): Promise<AppBackup> {
       supplierInvoices,
       shopExpenses,
       fundContributions,
+      shopCashAccounts,
+      shopCashMoves,
       discountCoupons,
       settings,
       profile,
@@ -278,6 +310,8 @@ export function parseBackup(text: string): AppBackup {
       (data.supplierInvoices !== undefined && !isArrayOf(data.supplierInvoices, isSupplierInvoice)) ||
       (data.shopExpenses !== undefined && !isArrayOf(data.shopExpenses, isShopExpense)) ||
       (data.fundContributions !== undefined && !isArrayOf(data.fundContributions, isFundContribution)) ||
+      (data.shopCashAccounts !== undefined && !isArrayOf(data.shopCashAccounts, isShopCashAccount)) ||
+      (data.shopCashMoves !== undefined && !isArrayOf(data.shopCashMoves, isShopCashMove)) ||
       (data.discountCoupons !== undefined && !isArrayOf(data.discountCoupons, isDiscountCoupon)) ||
       !isArrayOf(data.settings, isSettingsRow) ||
       !isArrayOf(data.profile, isProfileRow)) {
@@ -299,6 +333,8 @@ export function parseBackup(text: string): AppBackup {
       supplierInvoices: data.supplierInvoices ?? [],
       shopExpenses: data.shopExpenses ?? [],
       fundContributions: data.fundContributions ?? [],
+      shopCashAccounts: data.shopCashAccounts ?? [],
+      shopCashMoves: data.shopCashMoves ?? [],
       discountCoupons: data.discountCoupons ?? [],
       settings: data.settings,
       profile: data.profile,
@@ -322,7 +358,7 @@ export async function downloadBackup(): Promise<void> {
 export async function restoreBackup(backup: AppBackup): Promise<void> {
   await db.transaction(
     "rw",
-    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.supplierInvoices, db.shopExpenses, db.fundContributions, db.discountCoupons, db.settings, db.profile],
+    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.supplierInvoices, db.shopExpenses, db.fundContributions, db.shopCashAccounts, db.shopCashMoves, db.discountCoupons, db.settings, db.profile],
     async () => {
       await Promise.all([
         db.accounts.clear(),
@@ -335,6 +371,8 @@ export async function restoreBackup(backup: AppBackup): Promise<void> {
         db.supplierInvoices.clear(),
         db.shopExpenses.clear(),
         db.fundContributions.clear(),
+        db.shopCashAccounts.clear(),
+        db.shopCashMoves.clear(),
         db.discountCoupons.clear(),
         db.settings.clear(),
         db.profile.clear(),
@@ -349,6 +387,8 @@ export async function restoreBackup(backup: AppBackup): Promise<void> {
       if (backup.data.supplierInvoices.length) await db.supplierInvoices.bulkAdd(backup.data.supplierInvoices);
       if (backup.data.shopExpenses.length) await db.shopExpenses.bulkAdd(backup.data.shopExpenses);
       if (backup.data.fundContributions.length) await db.fundContributions.bulkAdd(backup.data.fundContributions);
+      if (backup.data.shopCashAccounts.length) await db.shopCashAccounts.bulkAdd(backup.data.shopCashAccounts);
+      if (backup.data.shopCashMoves.length) await db.shopCashMoves.bulkAdd(backup.data.shopCashMoves);
       if (backup.data.discountCoupons.length) await db.discountCoupons.bulkAdd(backup.data.discountCoupons);
       if (backup.data.settings.length) await db.settings.bulkAdd(backup.data.settings);
       if (backup.data.profile.length) await db.profile.bulkAdd(backup.data.profile);

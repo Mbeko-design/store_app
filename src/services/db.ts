@@ -10,6 +10,8 @@ import type {
   StockMove,
   SupplierInvoice,
   DiscountCoupon,
+  ShopCashAccount,
+  ShopCashMove,
 } from "../shop/types";
 
 /**
@@ -18,7 +20,14 @@ import type {
  * No backend, no sync: data lives in this browser/device (see README "Known limitations").
  */
 export interface SettingsRow {
-  key: "previewData" | "receiptSeq" | "returnSeq" | "supplierInvoiceSeq";
+  key:
+    | "previewData"
+    | "receiptSeq"
+    | "returnSeq"
+    | "supplierInvoiceSeq"
+    | "shopCashOpening"
+    | "shopCashOpeningDate"
+    | "shopCashStartedAt";
   value: string; // "1" | "0" | sequence number as string
 }
 
@@ -43,6 +52,8 @@ class CashyDB extends Dexie {
   shopExpenses!: Table<ShopExpense, string>;
   fundContributions!: Table<ShopFundContribution, string>;
   discountCoupons!: Table<DiscountCoupon, string>;
+  shopCashAccounts!: Table<ShopCashAccount, string>;
+  shopCashMoves!: Table<ShopCashMove, string>;
 
   constructor() {
     super("cashy");
@@ -104,6 +115,10 @@ class CashyDB extends Dexie {
     this.version(9).stores({
       returns: "id, number, createdAtIso, receiptId",
       stockMoves: "id, productId, createdAtIso, [productId+type], refReceiptId, refReturnId",
+    });
+    this.version(10).stores({
+      shopCashAccounts: "id, provider, phone, createdAtIso, archivedAtIso",
+      shopCashMoves: "id, kind, accountId, receiptId, returnId, createdAtIso",
     });
   }
 }

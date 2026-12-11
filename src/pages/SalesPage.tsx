@@ -41,6 +41,7 @@ const METHODS: Array<{ id: MethodFilter; label: string }> = [
   { id: "all", label: "كل الطرق" },
   { id: "cash", label: "نقدًا" },
   { id: "vodafone", label: "فودافون كاش" },
+  { id: "instapay", label: "إنستا باي" },
 ];
 
 function dateInputValue(date: Date): string {
@@ -372,6 +373,7 @@ export function SalesPage() {
           key={editingReceipt.id}
           receipt={editingReceipt}
           products={view.products}
+          cashAccounts={view.cashAccounts}
           onClose={() => setEditingReceipt(null)}
         />
       )}

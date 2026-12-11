@@ -1,8 +1,9 @@
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { CartLine, Product, SaleReturn, StockMove } from "../shop";
+import type { CartLine, Product, SaleReturn, ShopCashAccount, StockMove } from "../shop";
 import { db } from "./db";
 import { saveReceipt, updateReceipt } from "./receiptsService";
+import { getShopCashOverview, setShopCashOpeningBalance } from "./shopCashService";
 
 const product: Product = {
   id: "product-1",
@@ -26,6 +27,14 @@ const stockMove: StockMove = {
   qty: 2,
   createdAtIso: "2026-11-10T00:00:00.000Z",
 };
+const vodafoneAccount: ShopCashAccount = {
+  id: "shop-vodafone-1",
+  name: "رقم المحل",
+  provider: "vodafone",
+  phone: "01012345678",
+  openingBalancePiastres: 10_000,
+  createdAtIso: "2026-11-01T00:00:00.000Z",
+};
 
 beforeEach(async () => {
   await Promise.all([
@@ -34,9 +43,12 @@ beforeEach(async () => {
     db.stockMoves.clear(),
     db.settings.clear(),
     db.discountCoupons.clear(),
+    db.shopCashAccounts.clear(),
+    db.shopCashMoves.clear(),
   ]);
   await db.products.put(product);
   await db.stockMoves.put(stockMove);
+  await db.shopCashAccounts.put(vodafoneAccount);
   await db.discountCoupons.put({
     id: "coupon-1",
     batchId: "batch-1",
@@ -79,6 +91,7 @@ describe("updateReceipt", () => {
       receiptId: saved.id,
       lines: [{ productId: product.id, qty: 2, pricePiastres: 12_000 }],
       paymentMethod: "vodafone",
+      cashAccountId: vodafoneAccount.id,
       note: "تم تصحيح الكمية",
     });
 
@@ -86,6 +99,7 @@ describe("updateReceipt", () => {
       number: saved.number,
       totalPiastres: 24_000,
       paymentMethod: "vodafone",
+      cashAccountId: vodafoneAccount.id,
       note: "تم تصحيح الكمية",
       updatedAtIso: expect.any(String),
     });
@@ -97,6 +111,31 @@ describe("updateReceipt", () => {
     await expect(db.stockMoves.where("refReceiptId").equals(saved.id).toArray()).resolves.toMatchObject([
       { type: "sale", qty: 2 },
     ]);
+    await expect(db.shopCashMoves.toArray()).resolves.toMatchObject([{
+      kind: "sale",
+      accountId: vodafoneAccount.id,
+      accountDeltaPiastres: 24_000,
+      receiptId: saved.id,
+    }]);
+  });
+
+  it("adds cash sales to today's cashbox and digital sales to the selected shop number", async () => {
+    await setShopCashOpeningBalance(5_000);
+    const cashReceipt = await saveReceipt({ lines: [line], paymentMethod: "cash" });
+    const digitalReceipt = await saveReceipt({
+      lines: [line],
+      paymentMethod: "vodafone",
+      cashAccountId: vodafoneAccount.id,
+    });
+
+    const overview = await getShopCashOverview();
+    expect(overview.cashBalancePiastres).toBe(15_000);
+    expect(overview.accountBalances.get(vodafoneAccount.id)).toBe(20_000);
+    const moves = await db.shopCashMoves.toArray();
+    expect(moves).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "sale", receiptId: cashReceipt.id, cashDeltaPiastres: 10_000, accountDeltaPiastres: 0 }),
+      expect.objectContaining({ kind: "sale", receiptId: digitalReceipt.id, cashDeltaPiastres: 0, accountId: vodafoneAccount.id, accountDeltaPiastres: 10_000 }),
+    ]));
   });
 
   it("rejects edits that exceed stock or reduce sale quantity below linked returns", async () => {

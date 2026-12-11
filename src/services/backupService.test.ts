@@ -14,6 +14,8 @@ const emptyData = {
   supplierInvoices: [],
   shopExpenses: [],
   fundContributions: [],
+  shopCashAccounts: [],
+  shopCashMoves: [],
   settings: [],
   profile: [],
 };
@@ -275,5 +277,69 @@ describe("backup validation", () => {
       createdAtIso: "2026-11-10T00:00:00.000Z",
       data: { ...emptyData, products: [{ id: "broken" }] },
     }))).toThrow("invalid_backup_data");
+  });
+
+  it("backs up and restores shop cash accounts, transfers, and InstaPay receipts", async () => {
+    const account = {
+      id: "shop-cash-account-backup",
+      name: "رقم سعد",
+      provider: "instapay" as const,
+      phone: "01012345678",
+      openingBalancePiastres: 20_000,
+      createdAtIso: "2026-11-10T00:00:00.000Z",
+    };
+    const transfer = {
+      id: "shop-cash-move-backup",
+      kind: "withdraw" as const,
+      cashDeltaPiastres: -5_000,
+      accountId: account.id,
+      accountDeltaPiastres: 5_200,
+      customerLast4: "1234",
+      createdAtIso: "2026-11-11T00:00:00.000Z",
+    };
+    const receipt = {
+      id: "instapay-receipt-backup",
+      number: 1,
+      lines: [],
+      totalPiastres: 3_000,
+      paymentMethod: "instapay" as const,
+      cashAccountId: account.id,
+      createdAtIso: "2026-11-12T00:00:00.000Z",
+    };
+
+    await Promise.all([
+      db.shopCashAccounts.clear(),
+      db.shopCashMoves.clear(),
+      db.receipts.clear(),
+      db.settings.clear(),
+    ]);
+    await db.shopCashAccounts.put(account);
+    await db.shopCashMoves.put(transfer);
+    await db.receipts.put(receipt);
+    await db.settings.bulkPut([
+      { key: "shopCashOpening", value: "10000" },
+      { key: "shopCashOpeningDate", value: "2026-11-12" },
+      { key: "shopCashStartedAt", value: "2026-11-12T00:00:00.000Z" },
+    ]);
+
+    const backup = parseBackup(JSON.stringify(await createBackup()));
+    expect(backup.data.shopCashAccounts).toEqual([account]);
+    expect(backup.data.shopCashMoves).toEqual([transfer]);
+    expect(backup.data.receipts).toEqual([receipt]);
+
+    await Promise.all([
+      db.shopCashAccounts.clear(),
+      db.shopCashMoves.clear(),
+      db.receipts.clear(),
+      db.settings.clear(),
+    ]);
+    await restoreBackup(backup);
+    await expect(db.shopCashAccounts.toArray()).resolves.toEqual([account]);
+    await expect(db.shopCashMoves.toArray()).resolves.toEqual([transfer]);
+    await expect(db.receipts.toArray()).resolves.toEqual([receipt]);
+    await expect(db.settings.toArray()).resolves.toEqual(expect.arrayContaining([
+      { key: "shopCashOpening", value: "10000" },
+      { key: "shopCashOpeningDate", value: "2026-11-12" },
+    ]));
   });
 });

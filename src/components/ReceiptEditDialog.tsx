@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react";
-import type { PaymentMethod, Product, Receipt } from "../shop";
+import type { PaymentMethod, Product, Receipt, ShopCashAccount } from "../shop";
 import { updateReceipt } from "../services/receiptsService";
 import { formatEgp } from "../utils/format";
 import { piastresToEgp } from "../utils/money";
 import { parseAmountInput } from "../validation/money";
 import { parseQty } from "../validation/shop";
 import { Button } from "./Button";
+import { Field } from "./Field";
 import { Icon } from "./Icon";
 import { useToast } from "./Toast";
 
 type EditableLine = { productId: string; qty: string; priceEgp: string };
-const METHODS: PaymentMethod[] = ["vodafone"];
+const METHODS: PaymentMethod[] = ["cash", "vodafone", "instapay"];
 
 function errorText(code: string): string {
   if (code === "receipt_below_returned_qty") return "لا يمكن تقليل الكمية عن الكمية المرتجعة من هذه الفاتورة.";
@@ -19,16 +20,19 @@ function errorText(code: string): string {
   if (code === "product_archived") return "لا يمكن إضافة صنف مؤرشف إلى الفاتورة.";
   if (code === "invalid_note") return "الملاحظة يجب ألا تتجاوز 500 حرف.";
   if (code === "receipt_not_found") return "الفاتورة غير موجودة.";
+  if (code === "shop_cash_account_required" || code === "shop_cash_account_unavailable") return "اختر رقمًا فعالًا من أرقام المحل لاستقبال الدفع.";
   return "تعذر حفظ تعديلات الفاتورة.";
 }
 
 export function ReceiptEditDialog({
   receipt,
   products,
+  cashAccounts,
   onClose,
 }: {
   receipt: Receipt;
   products: Product[];
+  cashAccounts: ShopCashAccount[];
   onClose: () => void;
 }) {
   const toast = useToast();
@@ -38,6 +42,7 @@ export function ReceiptEditDialog({
     priceEgp: String(piastresToEgp(line.pricePiastres)),
   })));
   const [paymentMethod, setPaymentMethod] = useState(receipt.paymentMethod);
+  const [cashAccountId, setCashAccountId] = useState(receipt.cashAccountId ?? "");
   const [note, setNote] = useState(receipt.note ?? "");
   const [selectedProductId, setSelectedProductId] = useState("");
   const [error, setError] = useState("");
@@ -53,6 +58,10 @@ export function ReceiptEditDialog({
 
   const availableProducts = products.filter(
     (product) => !product.archivedAtIso && !lines.some((line) => line.productId === product.id),
+  );
+  const cashAccountOptions = cashAccounts.filter(
+    (account) => account.provider === paymentMethod &&
+      (!account.archivedAtIso || account.id === receipt.cashAccountId),
   );
   const displayName = (productId: string) =>
     receipt.lines.find((line) => line.productId === productId)?.name ??
@@ -103,6 +112,10 @@ export function ReceiptEditDialog({
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (saving) return;
+    if (paymentMethod !== "cash" && !cashAccountOptions.some((account) => account.id === cashAccountId)) {
+      setError("اختر رقمًا فعالًا من أرقام المحل لاستقبال الدفع.");
+      return;
+    }
     const parsedLines: Array<{ productId: string; qty: number; pricePiastres: number }> = [];
     for (const line of lines) {
       const qty = parseQty(line.qty);
@@ -125,6 +138,7 @@ export function ReceiptEditDialog({
         receiptId: receipt.id,
         lines: parsedLines,
         paymentMethod,
+        ...(paymentMethod !== "cash" ? { cashAccountId } : {}),
         note,
       });
       toast.success(`تم تحديث الفاتورة رقم ${receipt.number}`);
@@ -248,26 +262,36 @@ export function ReceiptEditDialog({
 
           <div>
             <span className="mb-2 block text-sm font-bold text-ink-2">طريقة الدفع</span>
-            {receipt.paymentMethod === "cash" && (
-              <p className="mb-2 rounded-md bg-page px-3 py-2 text-sm text-ink-2">
-                هذه فاتورة قديمة مسجلة نقدًا؛ لا يتاح اختيار النقد في الفواتير الجديدة.
-              </p>
-            )}
-            <div className="grid grid-cols-1 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {METHODS.map((method) => (
                 <button
                   key={method}
                   type="button"
                   aria-pressed={paymentMethod === method}
-                  onClick={() => setPaymentMethod(method)}
+                  onClick={() => {
+                    setPaymentMethod(method);
+                    if (method === "cash") {
+                      setCashAccountId("");
+                    } else if (!cashAccounts.some((account) => account.id === cashAccountId && account.provider === method && !account.archivedAtIso)) {
+                      setCashAccountId(cashAccounts.find((account) => account.provider === method && !account.archivedAtIso)?.id ?? "");
+                    }
+                  }}
                   className={`h-11 rounded-md border-2 text-sm font-bold ${
                     paymentMethod === method ? "border-brand bg-brand/8 text-brand" : "border-line text-ink-2"
                   }`}
                 >
-                  فودافون كاش
+                  {method === "cash" ? "نقدًا" : method === "vodafone" ? "فودافون كاش" : "إنستا باي"}
                 </button>
               ))}
             </div>
+            {paymentMethod !== "cash" && (
+              <Field label="رقم المحل المستلم" htmlFor="edit-receipt-cash-account" required>
+                <select id="edit-receipt-cash-account" value={cashAccountId} onChange={(event) => setCashAccountId(event.target.value)} className="mt-2 h-11 w-full rounded-md border border-line bg-card px-3 text-base text-ink">
+                  <option value="">اختر رقمًا</option>
+                  {cashAccountOptions.map((account) => <option key={account.id} value={account.id}>{account.name} · {account.phone}</option>)}
+                </select>
+              </Field>
+            )}
           </div>
 
           <div>

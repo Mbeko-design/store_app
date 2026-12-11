@@ -3,6 +3,7 @@ import {
   cartTotal,
   couponDiscountPiastres,
   totalAfterDiscount,
+  PAYMENT_METHODS,
   type CartLine,
   type DiscountCoupon,
   type PaymentMethod,
@@ -14,12 +15,14 @@ import { stockOnHand } from "../shop/stock";
 import { normalizeOptionalNote } from "../validation/shop";
 import { newId } from "../utils/labels";
 import { db } from "./db";
+import { syncReceiptCashMove } from "./shopCashService";
 
 /** Receipts service — saving a sale (scan→cart→commit) with stock enforcement. */
 
 export interface SaveReceiptInput {
   lines: CartLine[];
   paymentMethod: PaymentMethod;
+  cashAccountId?: string;
   discountPiastres?: number;
   couponId?: string;
   note?: string;
@@ -29,6 +32,7 @@ export interface UpdateReceiptInput {
   receiptId: string;
   lines: Array<{ productId: string; qty: number; pricePiastres: number }>;
   paymentMethod: PaymentMethod;
+  cashAccountId?: string;
   note?: string;
 }
 
@@ -43,7 +47,11 @@ export async function saveReceipt(input: SaveReceiptInput): Promise<Receipt> {
   if (input.lines.length === 0) throw new Error("empty_receipt");
   const note = normalizeOptionalNote(input.note);
 
-  return db.transaction("rw", db.products, db.receipts, db.stockMoves, db.settings, db.discountCoupons, async () => {
+  return db.transaction(
+    "rw",
+    [db.products, db.receipts, db.stockMoves, db.settings, db.discountCoupons, db.shopCashAccounts, db.shopCashMoves],
+    async () => {
+    if (!PAYMENT_METHODS.includes(input.paymentMethod)) throw new Error("invalid_payment_method");
     if (input.discountPiastres !== undefined &&
         (!Number.isSafeInteger(input.discountPiastres) || input.discountPiastres < 0)) {
       throw new Error("invalid_discount");
@@ -103,6 +111,7 @@ export async function saveReceipt(input: SaveReceiptInput): Promise<Receipt> {
         : {}),
       totalPiastres,
       paymentMethod: input.paymentMethod,
+      ...(input.cashAccountId ? { cashAccountId: input.cashAccountId } : {}),
       ...(note ? { note } : {}),
       createdAtIso: nowIso,
     };
@@ -116,6 +125,7 @@ export async function saveReceipt(input: SaveReceiptInput): Promise<Receipt> {
     }));
 
     await db.receipts.put(receipt);
+    await syncReceiptCashMove(receipt);
     await db.stockMoves.bulkPut(moves);
     if (coupon) {
       await db.discountCoupons.put({
@@ -127,15 +137,14 @@ export async function saveReceipt(input: SaveReceiptInput): Promise<Receipt> {
     }
     await db.settings.put({ key: SEQ_KEY, value: String(number) });
     return receipt;
-  });
+    },
+  );
 }
 
 export async function updateReceipt(input: UpdateReceiptInput): Promise<Receipt> {
   if (!input.receiptId) throw new Error("receipt_not_found");
   if (input.lines.length === 0) throw new Error("empty_receipt");
-  if (input.paymentMethod !== "cash" && input.paymentMethod !== "vodafone") {
-    throw new Error("invalid_payment_method");
-  }
+  if (!PAYMENT_METHODS.includes(input.paymentMethod)) throw new Error("invalid_payment_method");
   const note = normalizeOptionalNote(input.note);
   const seen = new Set<string>();
   for (const line of input.lines) {
@@ -148,7 +157,10 @@ export async function updateReceipt(input: UpdateReceiptInput): Promise<Receipt>
     seen.add(line.productId);
   }
 
-  return db.transaction("rw", db.products, db.receipts, db.returns, db.stockMoves, async () => {
+  return db.transaction(
+    "rw",
+    [db.products, db.receipts, db.returns, db.stockMoves, db.settings, db.shopCashAccounts, db.shopCashMoves],
+    async () => {
     const receipt = await db.receipts.get(input.receiptId);
     if (!receipt) throw new Error("receipt_not_found");
     const linkedReturns = await db.returns.where("receiptId").equals(receipt.id).toArray();
@@ -210,6 +222,7 @@ export async function updateReceipt(input: UpdateReceiptInput): Promise<Receipt>
       ...receipt,
       lines,
       paymentMethod: input.paymentMethod,
+      ...(input.cashAccountId ? { cashAccountId: input.cashAccountId } : { cashAccountId: undefined }),
       ...(note ? { note } : { note: undefined }),
       updatedAtIso: nowIso,
       subtotalPiastres: discountPiastres > 0 ? subtotalPiastres : undefined,
@@ -244,10 +257,12 @@ export async function updateReceipt(input: UpdateReceiptInput): Promise<Receipt>
       .map((move) => move.id);
 
     await db.receipts.put(updated);
+    await syncReceiptCashMove(updated);
     if (removedMoveIds.length) await db.stockMoves.bulkDelete(removedMoveIds);
     await db.stockMoves.bulkPut(nextMoves);
     return updated;
-  });
+    },
+  );
 }
 
 /** All receipts, newest first (createdAt desc, number desc as tie-break). */

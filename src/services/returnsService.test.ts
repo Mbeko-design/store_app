@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { Receipt, SaleReturn } from "../shop";
+import type { Receipt, SaleReturn, ShopCashAccount } from "../shop";
 import { db } from "./db";
 import { excludeLegacyReturnFromReports, linkLegacyReturn, saveReturn } from "./returnsService";
 
@@ -19,6 +19,14 @@ const receipt: Receipt = {
   paymentMethod: "cash",
   createdAtIso: "2026-11-10T00:00:00.000Z",
 };
+const vodafoneAccount: ShopCashAccount = {
+  id: "shop-vodafone-1",
+  name: "رقم المحل",
+  provider: "vodafone",
+  phone: "01012345678",
+  openingBalancePiastres: 10_000,
+  createdAtIso: "2026-11-01T00:00:00.000Z",
+};
 
 beforeEach(async () => {
   await Promise.all([
@@ -26,8 +34,11 @@ beforeEach(async () => {
     db.returns.clear(),
     db.stockMoves.clear(),
     db.settings.clear(),
+    db.shopCashAccounts.clear(),
+    db.shopCashMoves.clear(),
   ]);
   await db.receipts.put(receipt);
+  await db.shopCashAccounts.put(vodafoneAccount);
 });
 
 describe("saveReturn", () => {
@@ -46,6 +57,7 @@ describe("saveReturn", () => {
       receiptId: receipt.id,
       lines: [{ productId: "product-1", qty: 1 }],
       paymentMethod: "vodafone",
+      cashAccountId: vodafoneAccount.id,
       note: "استبدال بقطعة أخرى",
     });
 

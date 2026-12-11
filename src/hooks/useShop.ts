@@ -1,5 +1,5 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   capitalBreakdown,
   lowStockRows,
@@ -20,6 +20,7 @@ import {
   type ShopAsset,
   type ShopExpense,
   type ShopFundContribution,
+  type ShopCashAccount,
   type SoldItem,
   type StockRow,
   type SupplierInvoice,
@@ -31,6 +32,7 @@ import { listReturns } from "../services/returnsService";
 import { listSupplierInvoices } from "../services/supplierInvoicesService";
 import { listDiscountCoupons } from "../services/discountCouponsService";
 import { listFundContributions, listShopExpenses } from "../services/shopFinanceService";
+import { getShopCashOverview, listShopCashAccounts, type ShopCashOverview } from "../services/shopCashService";
 
 /**
  * Shop data hooks — glue between IndexedDB and the PURE shop module.
@@ -66,6 +68,27 @@ export function useDiscountCoupons(): DiscountCoupon[] | undefined {
   return useLiveQuery(() => listDiscountCoupons(), []);
 }
 
+export function useShopCashAccounts(includeArchived = false): ShopCashAccount[] | undefined {
+  return useLiveQuery(() => listShopCashAccounts(includeArchived), [includeArchived]);
+}
+
+function localDateKey(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+export function useShopCashOverview(): ShopCashOverview | undefined {
+  const [today, setToday] = useState(() => localDateKey(new Date()));
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const currentDay = localDateKey(new Date());
+      setToday((previous) => previous === currentDay ? previous : currentDay);
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return useLiveQuery(() => getShopCashOverview(), [today]);
+}
+
 export interface ShopView {
   /** All products, including archived ones, for historic sale cost estimates. */
   products: Product[];
@@ -76,6 +99,7 @@ export interface ShopView {
   supplierInvoices: SupplierInvoice[]; // newest first
   expenses: ShopExpense[]; // newest first
   fundContributions: ShopFundContribution[]; // newest first
+  cashAccounts: ShopCashAccount[];
   sold: SoldItem[]; // aggregated, qty desc
   low: StockRow[]; // نفد / منخفض
   assets: ShopAsset[]; // fixed equipment
@@ -94,7 +118,7 @@ export interface ShopView {
 
 export function useShopView(): ShopView | undefined {
   const data = useLiveQuery(async () => {
-    const [products, receipts, returns, moves, assets, supplierInvoices, expenses, fundContributions] = await Promise.all([
+    const [products, receipts, returns, moves, assets, supplierInvoices, expenses, fundContributions, cashAccounts] = await Promise.all([
       listProducts(true),
       listReceipts(),
       listReturns(),
@@ -103,8 +127,9 @@ export function useShopView(): ShopView | undefined {
       listSupplierInvoices(),
       listShopExpenses(),
       listFundContributions(),
+      listShopCashAccounts(true),
     ]);
-    return { products, receipts, returns, moves, assets, supplierInvoices, expenses, fundContributions };
+    return { products, receipts, returns, moves, assets, supplierInvoices, expenses, fundContributions, cashAccounts };
   }, []);
 
   return useMemo(() => {
@@ -122,6 +147,7 @@ export function useShopView(): ShopView | undefined {
       supplierInvoices: data.supplierInvoices,
       expenses: data.expenses,
       fundContributions: data.fundContributions,
+      cashAccounts: data.cashAccounts,
       sold: soldItems(data.receipts, data.returns),
       low: lowStockRows(rows),
       assets: data.assets,

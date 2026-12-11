@@ -8,7 +8,7 @@ import { PaymentBadge } from "../components/ShopBadges";
 import { LoadingBlock, SkeletonList } from "../components/Skeleton";
 import { useToast } from "../components/Toast";
 import { useLoading } from "../hooks/useData";
-import { useShopView } from "../hooks/useShop";
+import { useShopCashAccounts, useShopView } from "../hooks/useShop";
 import {
   PAYMENT_LABEL,
   discountForReturnedQuantity,
@@ -41,7 +41,9 @@ const METHODS: Array<{ id: MethodFilter; label: string }> = [
   { id: "all", label: "كل الطرق" },
   { id: "cash", label: "نقدًا" },
   { id: "vodafone", label: "فودافون كاش" },
+  { id: "instapay", label: "إنستا باي" },
 ];
+const RETURN_METHODS: PaymentMethod[] = ["cash", "vodafone", "instapay"];
 
 function dateInputValue(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, "0");
@@ -70,6 +72,7 @@ function filteredByPeriod(records: SaleReturn[], period: Period, fromDate: strin
 
 export function ReturnsPage() {
   const view = useShopView();
+  const cashAccounts = useShopCashAccounts(true) ?? [];
   const loading = useLoading(view);
   const toast = useToast();
   const scanRef = useRef<HTMLInputElement>(null);
@@ -81,6 +84,7 @@ export function ReturnsPage() {
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | undefined>();
   const [method, setMethod] = useState<PaymentMethod>("cash");
+  const [cashAccountId, setCashAccountId] = useState("");
   const [note, setNote] = useState("");
   const [draft, setDraft] = useState<DraftLine[]>([]);
   const [saving, setSaving] = useState(false);
@@ -90,6 +94,10 @@ export function ReturnsPage() {
   const [processingReturnId, setProcessingReturnId] = useState("");
 
   const sourceReceipt = view?.receipts.find((receipt) => receipt.id === receiptId);
+  const availableCashAccounts = cashAccounts.filter(
+    (account) => account.provider === method &&
+      (!account.archivedAtIso || account.id === sourceReceipt?.cashAccountId),
+  );
   const remainingFor = (productId: string) =>
     sourceReceipt
       ? returnableQuantityForReceipt(sourceReceipt.id, productId, view?.receipts ?? [], view?.returns ?? [])
@@ -181,6 +189,10 @@ export function ReturnsPage() {
 
   const submit = async () => {
     if (saving || draft.length === 0) return;
+    if (method !== "cash" && !cashAccounts.some((account) => account.id === cashAccountId && account.provider === method)) {
+      setError("اختر رقم المحل الذي سيرد منه المبلغ");
+      return;
+    }
     setSaving(true);
     setError(undefined);
     try {
@@ -188,6 +200,7 @@ export function ReturnsPage() {
         receiptId: sourceReceipt?.id ?? "",
         lines: draft.map(({ line, qty }) => ({ productId: line.productId, qty })),
         paymentMethod: method,
+        ...(method !== "cash" ? { cashAccountId } : {}),
         note,
       });
       setDraft([]);
@@ -203,6 +216,8 @@ export function ReturnsPage() {
         setError("الصنف غير موجود في فاتورة البيع المختارة؛ أُلغي المرتجع.");
       } else if (code === "invalid_note") {
         setError("الملاحظة يجب ألا تتجاوز 500 حرف.");
+      } else if (code === "shop_cash_account_required" || code === "shop_cash_account_unavailable") {
+        setError("اختر رقمًا فعالًا من أرقام المحل لرد المبلغ.");
       } else {
         toast.error("تعذر حفظ المرتجع");
       }
@@ -274,7 +289,18 @@ export function ReturnsPage() {
               id="source-receipt"
               value={receiptId}
               onChange={(event) => {
-                setReceiptId(event.target.value);
+                const nextReceiptId = event.target.value;
+                const nextReceipt = view.receipts.find((receipt) => receipt.id === nextReceiptId);
+                setReceiptId(nextReceiptId);
+                if (nextReceipt) {
+                  setMethod(nextReceipt.paymentMethod);
+                  setCashAccountId(nextReceipt.cashAccountId ?? cashAccounts.find(
+                    (account) => account.provider === nextReceipt.paymentMethod && !account.archivedAtIso,
+                  )?.id ?? "");
+                } else {
+                  setCashAccountId("");
+                  setMethod("cash");
+                }
                 setDraft([]);
                 setQuery("");
                 setNote("");
@@ -364,13 +390,31 @@ export function ReturnsPage() {
             </ul>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-page p-3">
               <span className="font-bold">طريقة رد المبلغ</span>
-              <div role="group" aria-label="طريقة رد المبلغ" className="flex gap-2">
-                {(["cash", "vodafone"] as const).map((option) => (
-                  <button key={option} type="button" aria-pressed={method === option} onClick={() => setMethod(option)} className={chipCls(method === option)}>
-                    {PAYMENT_LABEL[option]}
-                  </button>
+              <div role="group" aria-label="طريقة رد المبلغ" className="flex flex-wrap gap-2">
+                {RETURN_METHODS.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    aria-pressed={method === option}
+                    onClick={() => {
+                      setMethod(option);
+                      setCashAccountId(option === "cash" ? "" : cashAccounts.find(
+                        (account) => account.provider === option && !account.archivedAtIso,
+                      )?.id ?? "");
+                    }}
+                    className={chipCls(method === option)}
+                  >{PAYMENT_LABEL[option]}</button>
                 ))}
               </div>
+              {method !== "cash" && (
+                <div className="mt-3 min-w-56 flex-1">
+                  <label htmlFor="return-cash-account" className="mb-1 block text-xs font-bold text-ink-2">رقم المحل الذي سيرد المبلغ</label>
+                  <select id="return-cash-account" value={cashAccountId} onChange={(event) => setCashAccountId(event.target.value)} className="h-10 w-full rounded-md border border-line bg-card px-2 text-sm">
+                    <option value="">اختر رقمًا</option>
+                    {availableCashAccounts.map((account) => <option key={account.id} value={account.id}>{account.name} · {account.phone}</option>)}
+                  </select>
+                </div>
+              )}
               <span className="bidi text-lg font-extrabold text-neg">إجمالي المرتجع بعد الخصم: {formatEgp(total)}</span>
             </div>
           </div>

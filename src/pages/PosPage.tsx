@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { Link } from "react-router";
 import {
   addToCart,
   cartCount,
@@ -21,7 +22,7 @@ import { findByBarcode } from "../services/productsService";
 import { findCouponByCode } from "../services/discountCouponsService";
 import { isValidBarcode } from "../validation/shop";
 import { saveReceipt } from "../services/receiptsService";
-import { useShopView } from "../hooks/useShop";
+import { useShopCashAccounts, useShopView } from "../hooks/useShop";
 import { BarcodeInput } from "../components/BarcodeInput";
 import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
@@ -34,7 +35,7 @@ import { useToast } from "../components/Toast";
 import { formatEgp, formatTime } from "../utils/format";
 import { parseAmountInput } from "../validation/money";
 
-const METHODS: PaymentMethod[] = ["vodafone"];
+const METHODS: PaymentMethod[] = ["cash", "vodafone", "instapay"];
 
 /**
  * نقطة البيع — scan → cart → save.
@@ -43,12 +44,14 @@ const METHODS: PaymentMethod[] = ["vodafone"];
  */
 export function PosPage() {
   const view = useShopView();
+  const cashAccounts = useShopCashAccounts() ?? [];
   const toast = useToast();
   const scanRef = useRef<HTMLInputElement>(null);
 
   const [scanValue, setScanValue] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
-  const [method, setMethod] = useState<PaymentMethod>("vodafone");
+  const [method, setMethod] = useState<PaymentMethod>("cash");
+  const [cashAccountId, setCashAccountId] = useState("");
   const [discountAmount, setDiscountAmount] = useState("");
   const [discountError, setDiscountError] = useState<string | undefined>();
   const [receiptNote, setReceiptNote] = useState("");
@@ -76,6 +79,19 @@ export function PosPage() {
 
   const focusScan = () => requestAnimationFrame(() => scanRef.current?.focus());
   const subtotalPiastres = cartTotal(cart);
+  const requiredProvider = method === "cash" ? undefined : method;
+  const availableCashAccounts = cashAccounts.filter(
+    (account) => !account.archivedAtIso && account.provider === requiredProvider,
+  );
+  const choosePaymentMethod = (nextMethod: PaymentMethod) => {
+    setMethod(nextMethod);
+    if (nextMethod === "cash") {
+      setCashAccountId("");
+    } else {
+      const available = cashAccounts.filter((account) => !account.archivedAtIso && account.provider === nextMethod);
+      setCashAccountId((current) => available.some((account) => account.id === current) ? current : available[0]?.id ?? "");
+    }
+  };
   const parsedDiscount = discountAmount.trim() ? parseAmountInput(discountAmount) : undefined;
   const discountPiastres = parsedDiscount?.ok ? parsedDiscount.piastres : 0;
   let couponDiscount = 0;
@@ -194,6 +210,10 @@ export function PosPage() {
 
   const submit = async () => {
     if (saving || cart.length === 0) return; // double-submit guard
+    if (method !== "cash" && !availableCashAccounts.some((account) => account.id === cashAccountId)) {
+      setScanError("اختر رقم المحل المستلم قبل حفظ الفاتورة");
+      return;
+    }
     if (appliedCoupon && couponError) return;
     if (appliedCoupon && couponIssue) {
       setCouponError(couponIssue);
@@ -213,6 +233,7 @@ export function PosPage() {
       const receipt = await saveReceipt({
         lines: cart,
         paymentMethod: method,
+        ...(method !== "cash" ? { cashAccountId } : {}),
         note: receiptNote,
         ...(appliedCoupon ? { couponId: appliedCoupon.id } : discountPiastres > 0 ? { discountPiastres } : {}),
       });
@@ -233,6 +254,8 @@ export function PosPage() {
         setCouponError("هذا الكوبون لم يعد متاحًا؛ أزله أو استخدم كوبونًا آخر");
       } else if (code === "coupon_discount_exceeds_subtotal") {
         setCouponError("إجمالي الفاتورة أقل من قيمة هذا الكوبون");
+      } else if (code === "shop_cash_account_required" || code === "shop_cash_account_unavailable") {
+        setScanError("اختر رقمًا فعالًا من أرقام المحل لاستقبال الدفع");
       } else if (code === "insufficient_stock" || code === "product_missing" || code === "product_archived") {
         toast.error(
           code === "product_archived"
@@ -490,25 +513,45 @@ export function PosPage() {
           <span className="mb-2 block text-sm font-bold text-ink-2" id="pay-method-label">
             طريقة الدفع
           </span>
-          <div role="radiogroup" aria-labelledby="pay-method-label" className="grid max-w-sm grid-cols-1 gap-2">
+          <div role="radiogroup" aria-labelledby="pay-method-label" className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             {METHODS.map((m) => (
               <button
                 key={m}
                 type="button"
                 role="radio"
                 aria-checked={method === m}
-                onClick={() => setMethod(m)}
+                onClick={() => choosePaymentMethod(m)}
                 className={`flex h-12 items-center justify-center gap-2 rounded-md border-2 text-sm font-bold transition-colors ${
                   method === m
-                    ? "border-brand bg-brand/8 text-brand"
+                    ? m === "cash"
+                      ? "border-cash bg-cash-bg text-cash"
+                      : "border-brand bg-brand/8 text-brand"
                     : "border-line bg-card text-ink-2 hover:bg-page"
                 }`}
               >
-                <Icon name="phone" size={18} />
+                <Icon name={m === "cash" ? "wallet" : "phone"} size={18} />
                 {PAYMENT_LABEL[m]}
               </button>
             ))}
           </div>
+          {method !== "cash" && (
+            <div className="mt-3 max-w-xl">
+              {availableCashAccounts.length > 0 ? (
+                <Field label="رقم المحل المستلم" htmlFor="pos-cash-account" required>
+                  <select id="pos-cash-account" value={cashAccountId} onChange={(event) => setCashAccountId(event.target.value)} className={inputCls}>
+                    {availableCashAccounts.map((account) => (
+                      <option key={account.id} value={account.id}>{account.name} · {account.phone}</option>
+                    ))}
+                  </select>
+                </Field>
+              ) : (
+                <p className="rounded-md border border-warn-line bg-warn-bg p-3 text-sm text-warn">
+                  أضف رقمًا من نوع {PAYMENT_LABEL[method]} أولًا من{" "}
+                  <Link to="/shop/cash" className="font-bold underline">إدارة كاش المحل</Link>.
+                </p>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="mt-4">

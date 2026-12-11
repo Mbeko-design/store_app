@@ -1,13 +1,15 @@
-import type { PaymentMethod, ReturnLine, SaleReturn, StockMove } from "../shop/types";
+import { PAYMENT_METHODS, type PaymentMethod, type ReturnLine, type SaleReturn, type StockMove } from "../shop/types";
 import { discountForReturnedQuantity, returnableQuantityForReceipt } from "../shop/sales";
 import { newId } from "../utils/labels";
 import { db } from "./db";
 import { normalizeOptionalNote } from "../validation/shop";
+import { recordReturnCashMove } from "./shopCashService";
 
 export interface SaveReturnInput {
   receiptId: string;
   lines: Array<{ productId: string; qty: number }>;
   paymentMethod: PaymentMethod;
+  cashAccountId?: string;
   note?: string;
 }
 
@@ -18,9 +20,7 @@ const LEGACY_VOID_REASON = "خطأ/تكرار إدخال؛ استبعاد مال
 export async function saveReturn(input: SaveReturnInput): Promise<SaleReturn> {
   if (!input.receiptId) throw new Error("source_receipt_required");
   if (input.lines.length === 0) throw new Error("empty_return");
-  if (input.paymentMethod !== "cash" && input.paymentMethod !== "vodafone") {
-    throw new Error("invalid_payment_method");
-  }
+  if (!PAYMENT_METHODS.includes(input.paymentMethod)) throw new Error("invalid_payment_method");
   const note = normalizeOptionalNote(input.note);
   const seen = new Set<string>();
   for (const line of input.lines) {
@@ -29,7 +29,10 @@ export async function saveReturn(input: SaveReturnInput): Promise<SaleReturn> {
     seen.add(line.productId);
   }
 
-  return db.transaction("rw", db.products, db.receipts, db.returns, db.stockMoves, db.settings, async () => {
+  return db.transaction(
+    "rw",
+    [db.products, db.receipts, db.returns, db.stockMoves, db.settings, db.shopCashAccounts, db.shopCashMoves],
+    async () => {
     const [receipts, returns] = await Promise.all([db.receipts.toArray(), db.returns.toArray()]);
     const receipt = receipts.find((item) => item.id === input.receiptId);
     if (!receipt) throw new Error("source_receipt_missing");
@@ -82,6 +85,7 @@ export async function saveReturn(input: SaveReturnInput): Promise<SaleReturn> {
       lines: returnLines,
       totalPiastres,
       paymentMethod: input.paymentMethod,
+      ...(input.cashAccountId ? { cashAccountId: input.cashAccountId } : {}),
       ...(note ? { note } : {}),
       createdAtIso: nowIso,
     };
@@ -96,10 +100,12 @@ export async function saveReturn(input: SaveReturnInput): Promise<SaleReturn> {
     }));
 
     await db.returns.put(record);
+    await recordReturnCashMove(record);
     await db.stockMoves.bulkPut(moves);
     await db.settings.put({ key: SEQ_KEY, value: String(number) });
     return record;
-  });
+    },
+  );
 }
 
 export async function linkLegacyReturn(returnId: string, receiptId: string): Promise<SaleReturn> {

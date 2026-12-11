@@ -4,17 +4,46 @@
  * All money values are integer piastres (same rule as the accounting module).
  */
 
-export type PaymentMethod = "cash" | "vodafone";
+export type PaymentMethod = "cash" | "vodafone" | "instapay";
 
 /** "in" = stock-in (registration / supplier), "sale" = receipt line, "adjust" = correction (signed). */
 export type StockMoveType = "in" | "sale" | "return" | "adjust";
 
-export const PAYMENT_METHODS: readonly PaymentMethod[] = ["cash", "vodafone"] as const;
+export const PAYMENT_METHODS: readonly PaymentMethod[] = ["cash", "vodafone", "instapay"] as const;
 
 export const PAYMENT_LABEL: Record<PaymentMethod, string> = {
   cash: "نقدًا",
   vodafone: "فودافون كاش",
+  instapay: "إنستا باي",
 };
+
+export type ShopCashProvider = "vodafone" | "instapay";
+
+export interface ShopCashAccount {
+  id: string;
+  name: string;
+  provider: ShopCashProvider;
+  phone: string;
+  openingBalancePiastres: number;
+  createdAtIso: string;
+  archivedAtIso?: string;
+}
+
+export type ShopCashMoveKind = "sale" | "return" | "withdraw" | "deposit";
+
+/** Cashbox and wallet deltas are signed so every operation has one auditable balance effect. */
+export interface ShopCashMove {
+  id: string;
+  kind: ShopCashMoveKind;
+  cashDeltaPiastres: number;
+  accountId?: string;
+  accountDeltaPiastres: number;
+  receiptId?: string;
+  returnId?: string;
+  customerLast4?: string;
+  note?: string;
+  createdAtIso: string;
+}
 
 /** Catalog row — the product itself. Stock is derived from StockMoves, never stored here. */
 export interface Product {
@@ -68,6 +97,7 @@ export interface Receipt {
   updatedAtIso?: string;
   totalPiastres: number; // final total after discount
   paymentMethod: PaymentMethod;
+  cashAccountId?: string;
   createdAtIso: string;
 }
 
@@ -93,6 +123,7 @@ export interface SaleReturn {
   lines: ReturnLine[];
   totalPiastres: number;
   paymentMethod: PaymentMethod;
+  cashAccountId?: string;
   note?: string;
   createdAtIso: string;
 }
