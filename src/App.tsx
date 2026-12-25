@@ -10,7 +10,6 @@ import { AccountsPage } from "./pages/AccountsPage";
 import { AccountsSummaryPage } from "./pages/AccountsSummaryPage";
 import { AddOperationPage } from "./pages/AddOperationPage";
 import { CategoryHistoryPage } from "./pages/CategoryHistoryPage";
-import { DashboardPage } from "./pages/DashboardPage";
 import { DeficitMeterPage } from "./pages/DeficitMeterPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { ShopDashboardPage } from "./pages/ShopDashboardPage";
@@ -38,7 +37,7 @@ function Page() {
 function RoutesContent() {
   return (
     <Routes>
-      <Route path="/" element={<DashboardPage />} />
+      <Route path="/" element={<Navigate to="/shop/pos" replace />} />
       <Route path="/accounts" element={<AccountsPage />} />
       <Route path="/accounts/:id" element={<AccountDetailsPage />} />
       <Route path="/history/:category" element={<CategoryHistoryPage />} />
@@ -65,6 +64,8 @@ function RoutesContent() {
 function AppContent() {
   const { unlocked } = useAuth();
   const location = useLocation();
+  // The app always opens on the POS screen.
+  if (location.pathname === "/") return <Navigate to="/shop/pos" replace />;
   const canOpen = unlocked || isUnlockedRoute(location.pathname);
 
   if (!canOpen) {
