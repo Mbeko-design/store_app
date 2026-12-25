@@ -16,9 +16,11 @@ import {
   returnsInRange,
   todayRange,
   type PaymentMethod,
+  type Receipt,
   type ReceiptLine,
   type SaleReturn,
 } from "../shop";
+import { normalizeBarcode } from "../validation/shop";
 import {
   excludeLegacyReturnFromReports,
   linkLegacyReturn,
@@ -29,6 +31,7 @@ import { formatDateTime, formatEgp } from "../utils/format";
 
 type Period = "today" | "month" | "custom" | "all";
 type MethodFilter = "all" | PaymentMethod;
+type LookupMode = "invoice" | "product";
 type DraftLine = { line: ReceiptLine; qty: number };
 
 const PERIODS: Array<{ id: Period; label: string }> = [
@@ -81,6 +84,9 @@ export function ReturnsPage() {
   const [fromDate, setFromDate] = useState(() => dateInputValue(new Date()));
   const [toDate, setToDate] = useState(() => dateInputValue(new Date()));
   const [receiptId, setReceiptId] = useState("");
+  const [lookupMode, setLookupMode] = useState<LookupMode>("invoice");
+  const [invoiceNumberQuery, setInvoiceNumberQuery] = useState("");
+  const [productQuery, setProductQuery] = useState("");
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | undefined>();
   const [method, setMethod] = useState<PaymentMethod>("cash");
@@ -128,6 +134,75 @@ export function ReturnsPage() {
       )
       .slice(0, 8);
   }, [query, sourceReceipt, view, draft]);
+
+  const parsedInvoiceNumber = useMemo(() => {
+    const digits = invoiceNumberQuery
+      .trim()
+      .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+      .replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+      .replace(/[^\d]/g, "");
+    return digits ? Number(digits) : null;
+  }, [invoiceNumberQuery]);
+
+  const invoiceNumberMatch = useMemo(
+    () => parsedInvoiceNumber !== null
+      ? view?.receipts.find((receipt) => receipt.number === parsedInvoiceNumber)
+      : undefined,
+    [parsedInvoiceNumber, view],
+  );
+
+  const productInvoiceMatches = useMemo(() => {
+    if (!view) return [];
+    const raw = productQuery.trim();
+    if (!raw) return [];
+    const normalized = normalizeBarcode(raw).toLocaleLowerCase();
+    const lower = raw.toLocaleLowerCase();
+    const matched: Array<{ receipt: Receipt; line: ReceiptLine; remaining: number }> = [];
+    for (const receipt of view.receipts) {
+      const line = receipt.lines.find((item) =>
+        normalizeBarcode(item.barcode).toLocaleLowerCase() === normalized ||
+        item.name.toLocaleLowerCase().includes(lower),
+      );
+      if (!line) continue;
+      matched.push({
+        receipt,
+        line,
+        remaining: returnableQuantityForReceipt(receipt.id, line.productId, view.receipts, view.returns),
+      });
+    }
+    return matched
+      .sort((left, right) => Date.parse(right.receipt.createdAtIso) - Date.parse(left.receipt.createdAtIso))
+      .slice(0, 30);
+  }, [productQuery, view]);
+
+  const selectReceipt = (receipt: Receipt, initialLine?: ReceiptLine) => {
+    setReceiptId(receipt.id);
+    setMethod(receipt.paymentMethod);
+    setCashAccountId(receipt.cashAccountId ?? cashAccounts.find(
+      (account) => account.provider === receipt.paymentMethod && !account.archivedAtIso,
+    )?.id ?? "");
+    setQuery("");
+    setNote("");
+    setError(undefined);
+    if (initialLine) {
+      const remaining = returnableQuantityForReceipt(receipt.id, initialLine.productId, view?.receipts ?? [], view?.returns ?? []);
+      setDraft(remaining > 0 ? [{ line: initialLine, qty: 1 }] : []);
+    } else {
+      setDraft([]);
+    }
+  };
+
+  const clearReceiptSelection = () => {
+    setReceiptId("");
+    setDraft([]);
+    setQuery("");
+    setNote("");
+    setError(undefined);
+    setProductQuery("");
+    setInvoiceNumberQuery("");
+    setMethod("cash");
+    setCashAccountId("");
+  };
 
   const visibleReturns = useMemo(() => {
     if (!view) return [];
@@ -277,44 +352,137 @@ export function ReturnsPage() {
         <div>
           <h2 id="return-entry-heading" className="text-lg font-extrabold">تسجيل مرتجع</h2>
           <p className="mt-1 text-sm text-ink-3">
-            اختر فاتورة البيع أولًا؛ قيمة المرتجع بعد توزيع الخصم تُخصم من صافي المبيعات، ويُخصم هامش ربح الصنف المرتجع من الأرباح.
+            حدِّد الفاتورة بطريقتين: اكتب رقم الفاتورة، أو امسح باركود المنتج لتظهر لك الفواتير المسجَّل فيها المنتج وتختار منها. قيمة المرتجع بعد توزيع الخصم تُخصم من صافي المبيعات، ويُخصم هامش ربح الصنف المرتجع من الأرباح.
           </p>
         </div>
         {view.receipts.length === 0 ? (
           <EmptyState icon="receipt" title="لا توجد فواتير بيع" description="لا يمكن تسجيل مرتجع دون اختيار فاتورة بيع أصلية." />
+        ) : sourceReceipt ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-page p-3">
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold">الفاتورة المختارة: <span className="bidi">#{sourceReceipt.number}</span></p>
+              <p className="mt-0.5 text-xs text-ink-3">
+                {formatDateTime(sourceReceipt.createdAtIso)} · {sourceReceipt.lines.length} صنف · {formatEgp(sourceReceipt.totalPiastres)}
+              </p>
+            </div>
+            <Button type="button" variant="secondary" className="h-9" onClick={clearReceiptSelection}>
+              تغيير الفاتورة
+            </Button>
+          </div>
         ) : (
-          <div>
-            <label htmlFor="source-receipt" className="mb-2 block text-sm font-bold text-ink-2">فاتورة البيع الأصلية</label>
-            <select
-              id="source-receipt"
-              value={receiptId}
-              onChange={(event) => {
-                const nextReceiptId = event.target.value;
-                const nextReceipt = view.receipts.find((receipt) => receipt.id === nextReceiptId);
-                setReceiptId(nextReceiptId);
-                if (nextReceipt) {
-                  setMethod(nextReceipt.paymentMethod);
-                  setCashAccountId(nextReceipt.cashAccountId ?? cashAccounts.find(
-                    (account) => account.provider === nextReceipt.paymentMethod && !account.archivedAtIso,
-                  )?.id ?? "");
-                } else {
-                  setCashAccountId("");
-                  setMethod("cash");
-                }
-                setDraft([]);
-                setQuery("");
-                setNote("");
-                setError(undefined);
-              }}
-              className="h-11 w-full rounded-md border border-line bg-card px-3 text-base text-ink sm:max-w-xl"
-            >
-              <option value="">اختر فاتورة بيع</option>
-              {view.receipts.map((receipt) => (
-                <option key={receipt.id} value={receipt.id}>
-                  فاتورة #{receipt.number} · {formatDateTime(receipt.createdAtIso)} · {formatEgp(receipt.totalPiastres)}
-                </option>
-              ))}
-            </select>
+          <div className="space-y-3">
+            <div>
+              <p className="mb-2 text-sm font-bold text-ink-2">اختر طريقة تحديد الفاتورة</p>
+              <div role="group" aria-label="طريقة تحديد الفاتورة" className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  aria-pressed={lookupMode === "invoice"}
+                  onClick={() => { setLookupMode("invoice"); setError(undefined); }}
+                  className={chipCls(lookupMode === "invoice")}
+                >
+                  برقم الفاتورة
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={lookupMode === "product"}
+                  onClick={() => { setLookupMode("product"); setError(undefined); }}
+                  className={chipCls(lookupMode === "product")}
+                >
+                  مسح المنتج
+                </button>
+              </div>
+            </div>
+
+            {lookupMode === "invoice" ? (
+              <div className="space-y-3">
+                <div>
+                  <label htmlFor="return-invoice-number" className="mb-2 block text-sm font-bold text-ink-2">رقم الفاتورة</label>
+                  <input
+                    id="return-invoice-number"
+                    type="text"
+                    inputMode="numeric"
+                    value={invoiceNumberQuery}
+                    onChange={(event) => { setInvoiceNumberQuery(event.target.value); setError(undefined); }}
+                    placeholder="مثال: 12"
+                    className="h-11 w-full rounded-md border border-line bg-card px-3 text-base text-ink sm:max-w-xs"
+                  />
+                  {invoiceNumberQuery.trim() && !invoiceNumberMatch && parsedInvoiceNumber !== null && (
+                    <p role="alert" className="mt-2 text-sm font-bold text-neg">لا توجد فاتورة بهذا الرقم</p>
+                  )}
+                  {parsedInvoiceNumber === null && invoiceNumberQuery.trim() && (
+                    <p role="alert" className="mt-2 text-sm font-bold text-neg">أدخل رقم فاتورة صحيحًا</p>
+                  )}
+                </div>
+                {invoiceNumberMatch && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-line bg-page p-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-extrabold">فاتورة <span className="bidi">#{invoiceNumberMatch.number}</span></p>
+                      <p className="mt-0.5 text-xs text-ink-3">
+                        {formatDateTime(invoiceNumberMatch.createdAtIso)} · {invoiceNumberMatch.lines.length} صنف · {formatEgp(invoiceNumberMatch.totalPiastres)}
+                      </p>
+                    </div>
+                    <Button type="button" onClick={() => selectReceipt(invoiceNumberMatch)}>
+                      اختيار الفاتورة
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <BarcodeInput
+                  id="return-product-scan"
+                  value={productQuery}
+                  onValueChange={(value) => { setProductQuery(value); setError(undefined); }}
+                  onScan={(code) => {
+                    const normalized = normalizeBarcode(code).toLocaleLowerCase();
+                    const lower = code.toLocaleLowerCase();
+                    const found = view.receipts.some((receipt) =>
+                      receipt.lines.some((line) =>
+                        normalizeBarcode(line.barcode).toLocaleLowerCase() === normalized ||
+                        line.name.toLocaleLowerCase().includes(lower),
+                      ),
+                    );
+                    if (!found) setError("لا توجد فاتورة مسجَّل فيها هذا المنتج");
+                  }}
+                  clearOnScan={false}
+                  label="باركود المنتج"
+                  placeholder="امسح باركود المنتج أو ابحث باسمه…"
+                  hint="بعد المسح تظهر الفواتير التي سُجّل فيها المنتج لتختار منها"
+                  error={error}
+                />
+                {productQuery.trim() && productInvoiceMatches.length === 0 && (
+                  <p role="alert" className="rounded-md border border-warn-line bg-warn-bg p-3 text-sm text-warn">
+                    لا توجد فواتير مسجَّل فيها هذا المنتج.
+                  </p>
+                )}
+                {productInvoiceMatches.length > 0 && (
+                  <ul className="divide-y divide-line overflow-hidden rounded-md border border-line" aria-label="الفواتير التي تحتوي على المنتج">
+                    {productInvoiceMatches.map(({ receipt, line, remaining }) => (
+                      <li key={receipt.id} className="flex flex-wrap items-center gap-3 p-3">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-extrabold">
+                            فاتورة <span className="bidi">#{receipt.number}</span> · <span className="bidi">{formatDateTime(receipt.createdAtIso)}</span>
+                          </p>
+                          <p className="mt-0.5 truncate text-sm text-ink-2">
+                            {line.name} × {line.qty} · <span className="bidi">{formatEgp(line.pricePiastres)}</span> للقطعة
+                          </p>
+                          <p className="mt-0.5 text-xs text-ink-3">
+                            متبقي للإرجاع من هذه الفاتورة: <span className="bidi font-bold">{remaining}</span> · إجمالي الفاتورة <span className="bidi">{formatEgp(receipt.totalPiastres)}</span>
+                          </p>
+                        </div>
+                        {remaining > 0 ? (
+                          <Button type="button" onClick={() => selectReceipt(receipt, line)}>
+                            اختيار الفاتورة
+                          </Button>
+                        ) : (
+                          <span className="rounded-md border border-line bg-page px-3 py-2 text-xs font-bold text-ink-3">تم إرجاع كل الكمية</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </div>
         )}
         {sourceReceipt && (
@@ -442,13 +610,7 @@ export function ReturnsPage() {
                 type="button"
                 variant="secondary"
                 disabled={saving}
-                onClick={() => {
-                  setReceiptId("");
-                  setDraft([]);
-                  setQuery("");
-                  setNote("");
-                  setError(undefined);
-                }}
+                onClick={clearReceiptSelection}
               >
                 إلغاء المرتجع
               </Button>
