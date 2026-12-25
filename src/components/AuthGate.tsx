@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { Link } from "react-router";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { Link, useLocation } from "react-router";
 import { isUnlockedRoute, isValidAppPassword } from "../validation/password";
 import { Button } from "./Button";
 import { Field, inputCls } from "./Field";
@@ -20,18 +20,25 @@ export function useAuth(): AuthContextValue {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  // Unlock lives only in memory: every tab/page load needs the password once,
-  // and navigating inside the open app keeps it unlocked.
-  const [unlocked, setUnlocked] = useState(false);
+  // Unlock is single-use per visited entry: it applies only to the current
+  // page entry, so every navigation (and every reload/new tab) asks again.
+  const location = useLocation();
+  const entryKey = location.key || location.pathname;
+  const [unlockedKey, setUnlockedKey] = useState<string | null>(null);
+  const unlocked = unlockedKey !== null && unlockedKey === entryKey;
+
+  useEffect(() => {
+    setUnlockedKey(null);
+  }, [entryKey]);
 
   const unlock = useCallback((rawPassword: string): boolean => {
     if (!isValidAppPassword(rawPassword)) return false;
-    setUnlocked(true);
+    setUnlockedKey(entryKey);
     return true;
-  }, []);
+  }, [entryKey]);
 
   const lock = useCallback(() => {
-    setUnlocked(false);
+    setUnlockedKey(null);
   }, []);
 
   const value = useMemo(() => ({ unlocked, unlock, lock }), [unlocked, unlock, lock]);
