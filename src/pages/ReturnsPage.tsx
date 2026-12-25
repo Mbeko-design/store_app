@@ -84,7 +84,7 @@ export function ReturnsPage() {
   const [fromDate, setFromDate] = useState(() => dateInputValue(new Date()));
   const [toDate, setToDate] = useState(() => dateInputValue(new Date()));
   const [receiptId, setReceiptId] = useState("");
-  const [lookupMode, setLookupMode] = useState<LookupMode>("invoice");
+  const [lookupMode, setLookupMode] = useState<LookupMode>("product");
   const [invoiceNumberQuery, setInvoiceNumberQuery] = useState("");
   const [productQuery, setProductQuery] = useState("");
   const [query, setQuery] = useState("");
@@ -352,7 +352,7 @@ export function ReturnsPage() {
         <div>
           <h2 id="return-entry-heading" className="text-lg font-extrabold">تسجيل مرتجع</h2>
           <p className="mt-1 text-sm text-ink-3">
-            حدِّد الفاتورة بطريقتين: اكتب رقم الفاتورة، أو امسح باركود المنتج لتظهر لك الفواتير المسجَّل فيها المنتج وتختار منها. قيمة المرتجع بعد توزيع الخصم تُخصم من صافي المبيعات، ويُخصم هامش ربح الصنف المرتجع من الأرباح.
+            امسح باركود المنتج لتظهر لك الفواتير المسجَّل فيها المنتج وتختار منها، أو اكتب رقم الفاتورة مباشرة. قيمة المرتجع بعد توزيع الخصم تُخصم من صافي المبيعات، ويُخصم هامش ربح الصنف المرتجع من الأرباح.
           </p>
         </div>
         {view.receipts.length === 0 ? (
@@ -376,19 +376,19 @@ export function ReturnsPage() {
               <div role="group" aria-label="طريقة تحديد الفاتورة" className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  aria-pressed={lookupMode === "invoice"}
-                  onClick={() => { setLookupMode("invoice"); setError(undefined); }}
-                  className={chipCls(lookupMode === "invoice")}
-                >
-                  برقم الفاتورة
-                </button>
-                <button
-                  type="button"
                   aria-pressed={lookupMode === "product"}
                   onClick={() => { setLookupMode("product"); setError(undefined); }}
                   className={chipCls(lookupMode === "product")}
                 >
                   مسح المنتج
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={lookupMode === "invoice"}
+                  onClick={() => { setLookupMode("invoice"); setError(undefined); }}
+                  className={chipCls(lookupMode === "invoice")}
+                >
+                  برقم الفاتورة
                 </button>
               </div>
             </div>
