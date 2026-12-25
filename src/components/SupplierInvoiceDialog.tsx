@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useProducts } from "../hooks/useShop";
+import { useProducts, useSuppliers } from "../hooks/useShop";
 import { findByBarcode } from "../services/productsService";
 import { saveSupplierInvoice, type SupplierInvoiceLineInput } from "../services/supplierInvoicesService";
 import { parseAmountInput } from "../validation/money";
@@ -32,15 +32,20 @@ const emptyLine = (): InvoiceLineState => ({
 
 export function SupplierInvoiceDialog({
   open,
+  supplierId,
   onClose,
 }: {
   open: boolean;
+  /** When opened from a supplier page, the invoice is locked to that supplier. */
+  supplierId?: string;
   onClose: () => void;
 }) {
   const products = useProducts() ?? [];
+  const suppliers = useSuppliers() ?? [];
   const toast = useToast();
   const [supplierName, setSupplierName] = useState("");
   const [reference, setReference] = useState("");
+  const [dueDate, setDueDate] = useState("");
   const [paidEgp, setPaidEgp] = useState("0");
   const [lines, setLines] = useState<InvoiceLineState[]>([emptyLine()]);
   const [saving, setSaving] = useState(false);
@@ -50,6 +55,7 @@ export function SupplierInvoiceDialog({
     if (!open) return;
     setSupplierName("");
     setReference("");
+    setDueDate("");
     setPaidEgp("0");
     setLines([emptyLine()]);
     setSaving(false);
@@ -57,6 +63,8 @@ export function SupplierInvoiceDialog({
   }, [open]);
 
   if (!open) return null;
+
+  const lockedSupplier = supplierId ? suppliers.find((supplier) => supplier.id === supplierId) : undefined;
 
   const updateLine = (index: number, patch: Partial<InvoiceLineState>) => {
     setLines((current) => current.map((line, i) => (i === index ? { ...line, ...patch } : line)));
@@ -78,7 +86,7 @@ export function SupplierInvoiceDialog({
   const submit = async (event?: React.FormEvent) => {
     event?.preventDefault();
     if (saving) return;
-    if (!supplierName.trim()) {
+    if (!supplierId && !supplierName.trim()) {
       setError("اسم المورد مطلوب");
       return;
     }
@@ -96,9 +104,17 @@ export function SupplierInvoiceDialog({
       }
 
       const barcode = normalizeBarcode(line.barcode);
-      const matchedProduct = barcode ? await findByBarcode(barcode) : undefined;
+      const matchedProduct = barcode
+        ? (products.find((item) => item.barcode === barcode) ?? await findByBarcode(barcode))
+        : line.productId
+          ? products.find((item) => item.id === line.productId)
+          : undefined;
       if (matchedProduct?.archivedAtIso) {
         setError("هذا المنتج مؤرشف؛ أعد تفعيله من المنتجات قبل إضافته للفاتورة");
+        return;
+      }
+      if (matchedProduct && cost.piastres > matchedProduct.pricePiastres) {
+        setError(`سعر الجملة (${formatEgp(cost.piastres)}) لا يمكن أن يكون أعلى من سعر بيع المنتج «${matchedProduct.name}» (${formatEgp(matchedProduct.pricePiastres)})`);
         return;
       }
       const productId = matchedProduct?.id ?? line.productId;
@@ -115,6 +131,10 @@ export function SupplierInvoiceDialog({
       const price = parseAmountInput(line.priceEgp);
       if (!price.ok) {
         setError(`سعر بيع المنتج الجديد: ${price.error}`);
+        return;
+      }
+      if (cost.piastres > price.piastres) {
+        setError("سعر الجملة لا يمكن أن يكون أعلى من سعر البيع");
         return;
       }
       parsedLines.push({
@@ -146,9 +166,11 @@ export function SupplierInvoiceDialog({
 
     setSaving(true);
     try {
+      const dueDateIso = dueDate ? new Date(`${dueDate}T12:00:00`).toISOString() : undefined;
       await saveSupplierInvoice({
-        supplierName,
+        ...(supplierId ? { supplierId } : { supplierName }),
         reference,
+        ...(dueDateIso ? { dueDateIso } : {}),
         lines: parsedLines,
         paidPiastres,
       });
@@ -157,8 +179,14 @@ export function SupplierInvoiceDialog({
     } catch (err) {
       if (err instanceof Error && err.message === "paid_exceeds_total") {
         setError("المبلغ المدفوع أكبر من إجمالي الفاتورة");
+      } else if (err instanceof Error && err.message === "cost_exceeds_price") {
+        setError("سعر الجملة لا يمكن أن يكون أعلى من سعر البيع");
+      } else if (err instanceof Error && err.message === "invalid_due_date") {
+        setError("تاريخ الاستحقاق غير صالح");
       } else if (err instanceof Error && err.message === "invalid_supplier") {
         setError("اسم المورد مطلوب وبحد أقصى 80 حرفًا");
+      } else if (err instanceof Error && err.message === "supplier_not_found") {
+        setError("المورد غير موجود");
       } else if (err instanceof Error && err.message === "invalid_barcode") {
         setError("الباركود غير صالح أو مخصص لكوبونات الخصم");
       } else if (err instanceof Error && err.message === "duplicate_barcode") {
@@ -202,11 +230,49 @@ export function SupplierInvoiceDialog({
 
         <form onSubmit={submit} noValidate className="mt-4 space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="اسم المورد" htmlFor="invoice-supplier" required>
-              <input id="invoice-supplier" value={supplierName} maxLength={80} onChange={(e) => setSupplierName(e.target.value)} placeholder="اسم المورد" className={inputCls} />
-            </Field>
+            {supplierId ? (
+              <Field label="المورد" htmlFor="invoice-supplier">
+                <p
+                  id="invoice-supplier"
+                  className="flex h-11 items-center rounded-md border border-line bg-page px-3 text-sm font-bold text-ink-2"
+                >
+                  {lockedSupplier?.name ?? "المورد"}
+                </p>
+              </Field>
+            ) : (
+              <Field label="اسم المورد" htmlFor="invoice-supplier" hint="اختر موردًا موجودًا أو اكتب اسم مورد جديد" required>
+                <input
+                  id="invoice-supplier"
+                  list="invoice-supplier-options"
+                  value={supplierName}
+                  maxLength={80}
+                  onChange={(e) => setSupplierName(e.target.value)}
+                  placeholder="اسم المورد"
+                  className={inputCls}
+                />
+                <datalist id="invoice-supplier-options">
+                  {suppliers.map((supplier) => (
+                    <option key={supplier.id} value={supplier.name} />
+                  ))}
+                </datalist>
+              </Field>
+            )}
             <Field label="رقم فاتورة المورد (اختياري)" htmlFor="invoice-reference">
               <input id="invoice-reference" value={reference} maxLength={80} onChange={(e) => setReference(e.target.value)} placeholder="مثال: INV-1024" className={inputCls} />
+            </Field>
+            <Field
+              label="تاريخ الاستحقاق (اختياري)"
+              htmlFor="invoice-due-date"
+              hint="للمبالغ المؤجلة التي تُسدَّد بعد فترة — اتركه فارغًا إن لم يوجد تاريخ محدد"
+            >
+              <input
+                id="invoice-due-date"
+                type="date"
+                dir="ltr"
+                value={dueDate}
+                onChange={(e) => { setDueDate(e.target.value); setError(""); }}
+                className={inputCls}
+              />
             </Field>
           </div>
 
@@ -292,7 +358,11 @@ export function SupplierInvoiceDialog({
               <p className="text-xs font-bold text-ink-3">إجمالي الفاتورة</p>
               <p className="mt-1 bidi text-xl font-extrabold">{formatEgp(estimatedTotal)}</p>
             </div>
-            <Field label="المبلغ المدفوع" htmlFor="invoice-paid" hint="اتركه 0 إذا لم يتم دفع أي مبلغ">
+            <Field
+              label="المبلغ المدفوع الآن"
+              htmlFor="invoice-paid"
+              hint="اتركه 0 إذا كانت الفاتورة آجلة — أي مبلغ مدفوع الآن يُخصم من الدرج اليومي"
+            >
               <input id="invoice-paid" type="text" inputMode="decimal" value={paidEgp} onChange={(e) => { setPaidEgp(e.target.value); setError(""); }} className={inputCls} />
             </Field>
           </div>

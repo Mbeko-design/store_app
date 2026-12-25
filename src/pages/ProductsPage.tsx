@@ -41,6 +41,11 @@ export function ProductsPage() {
     );
   }, [view, query]);
 
+  const supplierNameById = useMemo(
+    () => new Map((view?.suppliers ?? []).map((supplier) => [supplier.id, supplier.name])),
+    [view],
+  );
+
   const openCreate = () => {
     setEditing(undefined);
     setPresetBarcode("");
@@ -127,6 +132,11 @@ export function ProductsPage() {
                   <h3 className="truncate font-extrabold">{product.name}</h3>
                   <p dir="ltr" className="mt-1 text-start font-mono text-xs text-ink-3">
                     {product.barcode}
+                  </p>
+                  <p className="mt-1 text-xs font-semibold text-ink-3">
+                    {product.supplierId && supplierNameById.get(product.supplierId)
+                      ? `المورد: ${supplierNameById.get(product.supplierId)}`
+                      : "بدون مورد"}
                   </p>
                 </div>
                 <StockBadge status={status} />

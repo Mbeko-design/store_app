@@ -8,11 +8,14 @@ import type {
   ShopExpense,
   ShopFundContribution,
   StockMove,
+  Supplier,
   SupplierInvoice,
+  SupplierPayment,
   DiscountCoupon,
   ShopCashAccount,
   ShopCashMove,
 } from "../shop/types";
+import { newId } from "../utils/labels";
 
 /**
  * Basata Tech (بساطه تك) persistence: IndexedDB via Dexie — LOCAL ONLY.
@@ -54,6 +57,8 @@ class CashyDB extends Dexie {
   discountCoupons!: Table<DiscountCoupon, string>;
   shopCashAccounts!: Table<ShopCashAccount, string>;
   shopCashMoves!: Table<ShopCashMove, string>;
+  suppliers!: Table<Supplier, string>;
+  supplierPayments!: Table<SupplierPayment, string>;
 
   constructor() {
     super("cashy");
@@ -120,6 +125,70 @@ class CashyDB extends Dexie {
       shopCashAccounts: "id, provider, phone, createdAtIso, archivedAtIso",
       shopCashMoves: "id, kind, accountId, receiptId, returnId, createdAtIso",
     });
+    // v11: suppliers + supplier payments (additive, backfills suppliers from legacy names).
+    this.version(11)
+      .stores({
+        suppliers: "id, name, createdAtIso",
+        supplierPayments: "id, supplierId, invoiceId, createdAtIso",
+      })
+      .upgrade(async (transaction) => {
+        const suppliersTable = transaction.table("suppliers");
+        const paymentsTable = transaction.table("supplierPayments");
+        const productsTable = transaction.table("products");
+        const invoices = (await transaction.table("supplierInvoices").toArray()) as SupplierInvoice[];
+        const moves = (await transaction.table("stockMoves").toArray()) as StockMove[];
+        const byName = new Map<string, Supplier>();
+
+        const ensureSupplier = async (rawName: string | undefined, timestamp: string): Promise<Supplier | undefined> => {
+          const name = rawName?.trim();
+          if (!name) return undefined;
+          const key = name.toLocaleLowerCase("ar");
+          const existing = byName.get(key);
+          if (existing) return existing;
+          const supplier: Supplier = {
+            id: newId(),
+            name,
+            createdAtIso: timestamp || new Date().toISOString(),
+          };
+          await suppliersTable.put(supplier);
+          byName.set(key, supplier);
+          return supplier;
+        };
+
+        for (const invoice of invoices) {
+          const supplier = await ensureSupplier(invoice.supplierName, invoice.createdAtIso);
+          if (!supplier) continue;
+          if (!invoice.supplierId) {
+            await transaction.table("supplierInvoices").put({ ...invoice, supplierId: supplier.id });
+          }
+          for (const line of invoice.lines) {
+            const product = (await productsTable.get(line.productId)) as Product | undefined;
+            if (product && !product.supplierId) {
+              await productsTable.put({ ...product, supplierId: supplier.id });
+            }
+          }
+          if (invoice.paidPiastres > 0) {
+            const payment: SupplierPayment = {
+              id: newId(),
+              supplierId: supplier.id,
+              invoiceId: invoice.id,
+              amountPiastres: invoice.paidPiastres,
+              createdAtIso: invoice.createdAtIso,
+            };
+            await paymentsTable.put(payment);
+          }
+        }
+
+        for (const move of moves) {
+          if (!move.supplierName) continue;
+          const supplier = await ensureSupplier(move.supplierName, move.createdAtIso);
+          if (!supplier) continue;
+          const product = (await productsTable.get(move.productId)) as Product | undefined;
+          if (product && !product.supplierId) {
+            await productsTable.put({ ...product, supplierId: supplier.id });
+          }
+        }
+      });
   }
 }
 

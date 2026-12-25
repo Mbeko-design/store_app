@@ -9,12 +9,15 @@ import type {
   ShopCashAccount,
   ShopCashMove,
   StockMove,
+  Supplier,
   SupplierInvoice,
   SupplierInvoiceLine,
+  SupplierPayment,
   DiscountCoupon,
 } from "../shop/types";
 import { db, type ProfileRow, type SettingsRow } from "./db";
 import { COUPON_CODE_PATTERN } from "../shop/coupons";
+import { newId } from "../utils/labels";
 
 const BACKUP_FORMAT = "basata-tech-backup";
 const BACKUP_VERSION = 1;
@@ -37,6 +40,8 @@ export interface AppBackup {
     shopCashAccounts: ShopCashAccount[];
     shopCashMoves: ShopCashMove[];
     discountCoupons: DiscountCoupon[];
+    suppliers: Supplier[];
+    supplierPayments: SupplierPayment[];
     settings: SettingsRow[];
     profile: ProfileRow[];
   };
@@ -72,6 +77,7 @@ function isProduct(value: unknown): value is Product {
   return isRecord(value) && isString(value.id) && isString(value.barcode) && isString(value.name) &&
     isNonNegativeInteger(value.pricePiastres) &&
     (value.costPiastres === undefined || isNonNegativeInteger(value.costPiastres)) &&
+    (value.supplierId === undefined || isString(value.supplierId)) &&
     isString(value.createdAtIso) && (value.archivedAtIso === undefined || isString(value.archivedAtIso));
 }
 
@@ -137,7 +143,9 @@ function isSupplierInvoiceLine(value: unknown): value is SupplierInvoiceLine {
 function isSupplierInvoice(value: unknown): value is SupplierInvoice {
   if (!isRecord(value) || !isString(value.id) || !isNonNegativeInteger(value.number) || value.number < 1 ||
       !isString(value.supplierName) || value.supplierName.length < 1 || value.supplierName.length > 80 ||
+      (value.supplierId !== undefined && !isString(value.supplierId)) ||
       (value.reference !== undefined && (!isString(value.reference) || value.reference.length > 80)) ||
+      (value.dueDateIso !== undefined && (!isString(value.dueDateIso) || Number.isNaN(Date.parse(value.dueDateIso)))) ||
       !isArrayOf(value.lines, isSupplierInvoiceLine) || value.lines.length === 0 ||
       !isNonNegativeInteger(value.totalPiastres) || value.totalPiastres < 1 ||
       !isNonNegativeInteger(value.paidPiastres) ||
@@ -207,6 +215,22 @@ function isShopCashMove(value: unknown): value is ShopCashMove {
     isString(value.createdAtIso);
 }
 
+function isSupplier(value: unknown): value is Supplier {
+  return isRecord(value) && isString(value.id) && isString(value.name) &&
+    value.name.length > 0 && value.name.length <= 80 &&
+    (value.phone === undefined || (isString(value.phone) && value.phone.length <= 30)) &&
+    (value.note === undefined || (isString(value.note) && value.note.length <= 200)) &&
+    isString(value.createdAtIso);
+}
+
+function isSupplierPayment(value: unknown): value is SupplierPayment {
+  return isRecord(value) && isString(value.id) && isString(value.supplierId) &&
+    (value.invoiceId === undefined || isString(value.invoiceId)) &&
+    isNonNegativeInteger(value.amountPiastres) && value.amountPiastres > 0 &&
+    (value.note === undefined || (isString(value.note) && value.note.length <= 200)) &&
+    isString(value.createdAtIso);
+}
+
 function isDiscountCoupon(value: unknown): value is DiscountCoupon {
   if (!isRecord(value) || !isString(value.id) || !isString(value.batchId) ||
       !isString(value.code) || !COUPON_CODE_PATTERN.test(value.code) ||
@@ -242,9 +266,9 @@ function isArrayOf<T>(value: unknown, guard: (item: unknown) => item is T): valu
 }
 
 export async function createBackup(): Promise<AppBackup> {
-  const [accounts, operations, products, receipts, returns, stockMoves, shopAssets, supplierInvoices, shopExpenses, fundContributions, shopCashAccounts, shopCashMoves, discountCoupons, settings, profile] = await db.transaction(
+  const [accounts, operations, products, receipts, returns, stockMoves, shopAssets, supplierInvoices, shopExpenses, fundContributions, shopCashAccounts, shopCashMoves, discountCoupons, suppliers, supplierPayments, settings, profile] = await db.transaction(
     "r",
-    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.supplierInvoices, db.shopExpenses, db.fundContributions, db.shopCashAccounts, db.shopCashMoves, db.discountCoupons, db.settings, db.profile],
+    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.supplierInvoices, db.shopExpenses, db.fundContributions, db.shopCashAccounts, db.shopCashMoves, db.discountCoupons, db.suppliers, db.supplierPayments, db.settings, db.profile],
     () => Promise.all([
       db.accounts.toArray(),
       db.operations.toArray(),
@@ -259,6 +283,8 @@ export async function createBackup(): Promise<AppBackup> {
       db.shopCashAccounts.toArray(),
       db.shopCashMoves.toArray(),
       db.discountCoupons.toArray(),
+      db.suppliers.toArray(),
+      db.supplierPayments.toArray(),
       db.settings.toArray(),
       db.profile.toArray(),
     ]),
@@ -281,6 +307,8 @@ export async function createBackup(): Promise<AppBackup> {
       shopCashAccounts,
       shopCashMoves,
       discountCoupons,
+      suppliers,
+      supplierPayments,
       settings,
       profile,
     },
@@ -313,6 +341,8 @@ export function parseBackup(text: string): AppBackup {
       (data.shopCashAccounts !== undefined && !isArrayOf(data.shopCashAccounts, isShopCashAccount)) ||
       (data.shopCashMoves !== undefined && !isArrayOf(data.shopCashMoves, isShopCashMove)) ||
       (data.discountCoupons !== undefined && !isArrayOf(data.discountCoupons, isDiscountCoupon)) ||
+      (data.suppliers !== undefined && !isArrayOf(data.suppliers, isSupplier)) ||
+      (data.supplierPayments !== undefined && !isArrayOf(data.supplierPayments, isSupplierPayment)) ||
       !isArrayOf(data.settings, isSettingsRow) ||
       !isArrayOf(data.profile, isProfileRow)) {
     throw new Error("invalid_backup_data");
@@ -336,6 +366,8 @@ export function parseBackup(text: string): AppBackup {
       shopCashAccounts: data.shopCashAccounts ?? [],
       shopCashMoves: data.shopCashMoves ?? [],
       discountCoupons: data.discountCoupons ?? [],
+      suppliers: data.suppliers ?? [],
+      supplierPayments: data.supplierPayments ?? [],
       settings: data.settings,
       profile: data.profile,
     },
@@ -358,7 +390,7 @@ export async function downloadBackup(): Promise<void> {
 export async function restoreBackup(backup: AppBackup): Promise<void> {
   await db.transaction(
     "rw",
-    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.supplierInvoices, db.shopExpenses, db.fundContributions, db.shopCashAccounts, db.shopCashMoves, db.discountCoupons, db.settings, db.profile],
+    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.supplierInvoices, db.shopExpenses, db.fundContributions, db.shopCashAccounts, db.shopCashMoves, db.discountCoupons, db.suppliers, db.supplierPayments, db.settings, db.profile],
     async () => {
       await Promise.all([
         db.accounts.clear(),
@@ -374,6 +406,8 @@ export async function restoreBackup(backup: AppBackup): Promise<void> {
         db.shopCashAccounts.clear(),
         db.shopCashMoves.clear(),
         db.discountCoupons.clear(),
+        db.suppliers.clear(),
+        db.supplierPayments.clear(),
         db.settings.clear(),
         db.profile.clear(),
       ]);
@@ -390,8 +424,51 @@ export async function restoreBackup(backup: AppBackup): Promise<void> {
       if (backup.data.shopCashAccounts.length) await db.shopCashAccounts.bulkAdd(backup.data.shopCashAccounts);
       if (backup.data.shopCashMoves.length) await db.shopCashMoves.bulkAdd(backup.data.shopCashMoves);
       if (backup.data.discountCoupons.length) await db.discountCoupons.bulkAdd(backup.data.discountCoupons);
+      if (backup.data.suppliers.length) await db.suppliers.bulkAdd(backup.data.suppliers);
+      if (backup.data.supplierPayments.length) await db.supplierPayments.bulkAdd(backup.data.supplierPayments);
       if (backup.data.settings.length) await db.settings.bulkAdd(backup.data.settings);
       if (backup.data.profile.length) await db.profile.bulkAdd(backup.data.profile);
+
+      // Older backups have supplier names but no supplier rows: link them now.
+      const invoices = await db.supplierInvoices.toArray();
+      if (invoices.some((invoice) => !invoice.supplierId)) {
+        const suppliers = await db.suppliers.toArray();
+        const byName = new Map(suppliers.map((supplier) => [supplier.name.trim().toLocaleLowerCase("ar"), supplier]));
+        for (const invoice of invoices) {
+          if (invoice.supplierId) continue;
+          const name = invoice.supplierName.trim();
+          const key = name.toLocaleLowerCase("ar");
+          let supplier = byName.get(key);
+          if (!supplier) {
+            supplier = {
+              id: newId(),
+              name,
+              createdAtIso: invoice.createdAtIso,
+            };
+            await db.suppliers.put(supplier);
+            byName.set(key, supplier);
+          }
+          await db.supplierInvoices.put({ ...invoice, supplierId: supplier.id });
+          if (invoice.paidPiastres > 0) {
+            const existingPayment = await db.supplierPayments.where("invoiceId").equals(invoice.id).first();
+            if (!existingPayment) {
+              await db.supplierPayments.put({
+                id: newId(),
+                supplierId: supplier.id,
+                invoiceId: invoice.id,
+                amountPiastres: invoice.paidPiastres,
+                createdAtIso: invoice.createdAtIso,
+              });
+            }
+          }
+          for (const line of invoice.lines) {
+            const product = await db.products.get(line.productId);
+            if (product && !product.supplierId) {
+              await db.products.put({ ...product, supplierId: supplier.id });
+            }
+          }
+        }
+      }
     },
   );
 }

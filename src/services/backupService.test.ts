@@ -132,9 +132,56 @@ describe("backup validation", () => {
     await db.fundContributions.clear();
     await restoreBackup(backup);
 
-    await expect(db.supplierInvoices.toArray()).resolves.toEqual([invoice]);
+    // Legacy invoices without supplierId are linked to a backfilled supplier and payment.
+    const restoredInvoices = await db.supplierInvoices.toArray();
+    expect(restoredInvoices).toEqual([
+      expect.objectContaining({ ...invoice, supplierId: expect.any(String) }),
+    ]);
+    const suppliers = await db.suppliers.toArray();
+    expect(suppliers).toEqual([
+      expect.objectContaining({ name: "المورد", createdAtIso: invoice.createdAtIso }),
+    ]);
+    expect(restoredInvoices[0]?.supplierId).toBe(suppliers[0]?.id);
+    await expect(db.supplierPayments.toArray()).resolves.toEqual([
+      expect.objectContaining({
+        supplierId: suppliers[0]?.id,
+        invoiceId: invoice.id,
+        amountPiastres: 12000,
+      }),
+    ]);
     await expect(db.shopExpenses.toArray()).resolves.toEqual([expense]);
     await expect(db.fundContributions.toArray()).resolves.toEqual([contribution]);
+  });
+
+  it("backs up and restores suppliers and supplier payments", async () => {
+    const supplier = {
+      id: "supplier-roundtrip",
+      name: "مورد الأجهزة",
+      phone: "01012345678",
+      note: "مورد أساسي",
+      createdAtIso: "2026-11-10T00:00:00.000Z",
+    };
+    const payment = {
+      id: "supplier-payment-roundtrip",
+      supplierId: supplier.id,
+      invoiceId: "supplier-invoice-roundtrip",
+      amountPiastres: 4000,
+      note: "دفعة مؤجلة",
+      createdAtIso: "2026-11-12T00:00:00.000Z",
+    };
+    await db.suppliers.put(supplier);
+    await db.supplierPayments.put(payment);
+
+    const backup = await createBackup();
+    expect(backup.data.suppliers).toEqual(expect.arrayContaining([supplier]));
+    expect(backup.data.supplierPayments).toEqual(expect.arrayContaining([payment]));
+
+    await db.suppliers.clear();
+    await db.supplierPayments.clear();
+    await restoreBackup(backup);
+
+    await expect(db.suppliers.get(supplier.id)).resolves.toEqual(supplier);
+    await expect(db.supplierPayments.get(payment.id)).resolves.toEqual(payment);
   });
 
   it("backs up and restores coupon batches and accepts older backups without them", async () => {

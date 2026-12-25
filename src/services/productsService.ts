@@ -1,4 +1,4 @@
-import type { Product, StockMove } from "../shop/types";
+import type { Product, StockMove, Supplier } from "../shop/types";
 import { stockOnHand } from "../shop/stock";
 import { COUPON_CODE_PREFIX } from "../shop/coupons";
 import { createInternalBarcode, normalizeBarcode, parseStockInQty } from "../validation/shop";
@@ -15,6 +15,7 @@ export interface CreateProductInput {
   costPiastres: number;
   /** Initial quantity at registration (0 → no stock move needed). */
   initialQty: number;
+  supplierId?: string;
   supplierName?: string;
 }
 
@@ -43,20 +44,41 @@ async function createUniqueInternalBarcode(): Promise<{ id: string; barcode: str
 export async function createProduct(input: CreateProductInput): Promise<Product> {
   const requestedBarcode = normalizeBarcode(input.barcode);
   if (requestedBarcode.startsWith(COUPON_CODE_PREFIX)) throw new Error("reserved_coupon_barcode");
-  const supplierName = input.supplierName?.trim();
-  if (supplierName && supplierName.length > 80) throw new Error("invalid_supplier");
-  return db.transaction("rw", db.products, db.stockMoves, async () => {
+  if (input.costPiastres > input.pricePiastres) throw new Error("cost_exceeds_price");
+  const supplierNameInput = input.supplierName?.trim();
+  if (supplierNameInput && supplierNameInput.length > 80) throw new Error("invalid_supplier");
+  return db.transaction("rw", db.products, db.stockMoves, db.suppliers, async () => {
+    let supplier: Supplier | undefined;
+    if (input.supplierId) {
+      supplier = await db.suppliers.get(input.supplierId);
+      if (!supplier) throw new Error("supplier_not_found");
+    } else if (supplierNameInput) {
+      const key = supplierNameInput.toLocaleLowerCase("ar");
+      const allSuppliers = await db.suppliers.toArray();
+      supplier = allSuppliers.find((item) => item.name.toLocaleLowerCase("ar") === key);
+      if (!supplier) {
+        supplier = {
+          id: newId(),
+          name: supplierNameInput,
+          createdAtIso: new Date().toISOString(),
+        };
+        await db.suppliers.put(supplier);
+      }
+    }
+    const supplierName = supplier?.name ?? supplierNameInput;
     const generated = requestedBarcode ? undefined : await createUniqueInternalBarcode();
     const id = generated?.id ?? newId();
     const barcode = requestedBarcode || generated!.barcode;
     if (requestedBarcode) await assertBarcodeUnique(barcode);
+    const nowIso = new Date().toISOString();
     const product: Product = {
       id,
       barcode,
       name: input.name.trim(),
       pricePiastres: input.pricePiastres,
       costPiastres: input.costPiastres,
-      createdAtIso: new Date().toISOString(),
+      ...(supplier ? { supplierId: supplier.id } : {}),
+      createdAtIso: nowIso,
     };
     await db.products.put(product);
     if (input.initialQty > 0) {
@@ -67,29 +89,47 @@ export async function createProduct(input: CreateProductInput): Promise<Product>
         qty: input.initialQty,
         note: "رصيد افتتاحي",
         ...(supplierName ? { supplierName } : {}),
-        createdAtIso: new Date().toISOString(),
+        createdAtIso: nowIso,
       } satisfies StockMove);
     }
     return product;
   });
 }
 
-/** Edit name/sell-price/wholesale-cost only — barcode is immutable once registered (audit integrity). */
+/** Edit name/sell-price/wholesale-cost/supplier only — barcode is immutable once registered (audit integrity). */
 export async function updateProduct(
   id: string,
-  patch: { name?: string; pricePiastres?: number; costPiastres?: number },
+  patch: {
+    name?: string;
+    pricePiastres?: number;
+    costPiastres?: number;
+    supplierId?: string | null;
+  },
 ): Promise<Product> {
-  const existing = await db.products.get(id);
-  if (!existing) throw new Error("not_found");
-  if (existing.archivedAtIso) throw new Error("product_archived");
-  const updated: Product = {
-    ...existing,
-    ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
-    ...(patch.pricePiastres !== undefined ? { pricePiastres: patch.pricePiastres } : {}),
-    ...(patch.costPiastres !== undefined ? { costPiastres: patch.costPiastres } : {}),
-  };
-  await db.products.put(updated);
-  return updated;
+  return db.transaction("rw", db.products, db.suppliers, async () => {
+    const existing = await db.products.get(id);
+    if (!existing) throw new Error("not_found");
+    if (existing.archivedAtIso) throw new Error("product_archived");
+    const nextPrice = patch.pricePiastres ?? existing.pricePiastres;
+    const nextCost = patch.costPiastres ?? existing.costPiastres ?? 0;
+    if (nextCost > nextPrice) throw new Error("cost_exceeds_price");
+    if (patch.supplierId) {
+      const supplier = await db.suppliers.get(patch.supplierId);
+      if (!supplier) throw new Error("supplier_not_found");
+    }
+    const updated: Product = {
+      ...existing,
+      ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+      ...(patch.pricePiastres !== undefined ? { pricePiastres: patch.pricePiastres } : {}),
+      ...(patch.costPiastres !== undefined ? { costPiastres: patch.costPiastres } : {}),
+    };
+    if (patch.supplierId !== undefined) {
+      if (patch.supplierId) updated.supplierId = patch.supplierId;
+      else delete updated.supplierId;
+    }
+    await db.products.put(updated);
+    return updated;
+  });
 }
 
 /** Archive a product from the active catalog without changing stock or sales history. */

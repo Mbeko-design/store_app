@@ -65,6 +65,15 @@ describe("validateProductForm", () => {
   it("rejects overlong names", () => {
     expect(validateProductForm({ barcode: "111", name: "أ".repeat(61), priceEgp: "5", costEgp: "1" }, []).errors.name).toBeTruthy();
   });
+
+  it("rejects a wholesale price higher than the sell price", () => {
+    const { errors, values } = validateProductForm(
+      { barcode: "111", name: "منتج", priceEgp: "100", costEgp: "120" },
+      [],
+    );
+    expect(errors.cost).toBe("سعر الجملة لا يمكن أن يكون أعلى من سعر البيع");
+    expect(values).toBeUndefined();
+  });
 });
 
 describe("quantity parsing", () => {

@@ -18,6 +18,8 @@ beforeEach(async () => {
     db.products.clear(),
     db.stockMoves.clear(),
     db.supplierInvoices.clear(),
+    db.supplierPayments.clear(),
+    db.suppliers.clear(),
     db.settings.clear(),
   ]);
 });
@@ -97,5 +99,84 @@ describe("saveSupplierInvoice", () => {
     await expect(db.products.count()).resolves.toBe(0);
     await expect(db.supplierInvoices.count()).resolves.toBe(0);
     await expect(db.stockMoves.count()).resolves.toBe(0);
+    await expect(db.suppliers.count()).resolves.toBe(0);
+    await expect(db.supplierPayments.count()).resolves.toBe(0);
+  });
+
+  it("links a new invoice to an existing supplier and records the paid amount", async () => {
+    const supplier = {
+      id: "supplier-1",
+      name: "مورد الشواحن",
+      createdAtIso: "2026-11-10T00:00:00.000Z",
+    };
+    await db.suppliers.put(supplier);
+    await db.products.put(existingProduct);
+
+    const invoice = await saveSupplierInvoice({
+      supplierId: supplier.id,
+      dueDateIso: "2026-12-01T12:00:00.000Z",
+      reference: "INV-1",
+      lines: [{
+        productId: existingProduct.id,
+        qty: 2,
+        unitCostPiastres: 9_000,
+      }],
+      paidPiastres: 5_000,
+    });
+
+    expect(invoice).toMatchObject({
+      supplierId: supplier.id,
+      supplierName: supplier.name,
+      reference: "INV-1",
+      dueDateIso: "2026-12-01T12:00:00.000Z",
+      totalPiastres: 18_000,
+      paidPiastres: 5_000,
+      remainingPiastres: 13_000,
+    });
+    await expect(db.products.get(existingProduct.id)).resolves.toMatchObject({
+      supplierId: supplier.id,
+      costPiastres: 9_000,
+    });
+    await expect(db.supplierPayments.toArray()).resolves.toEqual([
+      expect.objectContaining({
+        supplierId: supplier.id,
+        invoiceId: invoice.id,
+        amountPiastres: 5_000,
+      }),
+    ]);
+  });
+
+  it("rejects an invoice whose wholesale price is higher than the sell price", async () => {
+    await expect(saveSupplierInvoice({
+      supplierName: "المورد",
+      lines: [{
+        barcode: "NEW-HIGH",
+        name: "سماعة",
+        pricePiastres: 6_000,
+        qty: 1,
+        unitCostPiastres: 7_000,
+      }],
+      paidPiastres: 0,
+    })).rejects.toThrow("cost_exceeds_price");
+
+    await expect(db.products.count()).resolves.toBe(0);
+    await expect(db.supplierInvoices.count()).resolves.toBe(0);
+    await expect(db.suppliers.count()).resolves.toBe(0);
+  });
+
+  it("rejects a cost above the existing product's sell price", async () => {
+    await db.products.put(existingProduct);
+    await expect(saveSupplierInvoice({
+      supplierName: "المورد",
+      lines: [{
+        barcode: existingProduct.barcode,
+        qty: 1,
+        unitCostPiastres: existingProduct.pricePiastres + 100,
+      }],
+      paidPiastres: 0,
+    })).rejects.toThrow("cost_exceeds_price");
+
+    await expect(db.products.get(existingProduct.id)).resolves.toEqual(existingProduct);
+    await expect(db.supplierInvoices.count()).resolves.toBe(0);
   });
 });

@@ -1,5 +1,6 @@
 import { NavLink } from "react-router";
 import { Icon, type IconName } from "./Icon";
+import { useAuth } from "./AuthGate";
 
 /** Separate section: shop management (phone shop) — own group with a divider. */
 const SHOP_NAV: Array<{ to: string; label: string; icon: IconName; end?: boolean }> = [
@@ -7,6 +8,7 @@ const SHOP_NAV: Array<{ to: string; label: string; icon: IconName; end?: boolean
   { to: "/shop/products", label: "المنتجات", icon: "box" },
   { to: "/shop/pos", label: "نقطة البيع", icon: "receipt" },
   { to: "/shop/inventory", label: "المخزون", icon: "barcode" },
+  { to: "/shop/suppliers", label: "الموردين", icon: "user" },
   { to: "/shop/sales", label: "المبيعات", icon: "table" },
   { to: "/shop/cash", label: "إدارة كاش المحل", icon: "wallet" },
   { to: "/shop/expenses", label: "المصروفات الشخصية", icon: "wallet" },
@@ -21,6 +23,7 @@ const BOTTOM: Array<{ to: string; label: string; icon: IconName }> = [{ to: "/se
  * Contains: logo (بساطه تك), primary nav, settings, logout (disabled — see spec).
  */
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { unlocked, lock } = useAuth();
   return (
     <>
       {open && <div className="fixed inset-0 z-30 bg-brand/45 lg:hidden" onClick={onClose} aria-hidden="true" />}
@@ -81,18 +84,19 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
               {item.label}
             </NavLink>
           ))}
-          {/* Logout: NOT implemented (no auth in v1) — disabled per spec (no fake functionality). */}
-          <button
-            type="button"
-            disabled
-            title="قريباً"
-            className="flex min-h-11 w-full cursor-not-allowed items-center gap-3 rounded-md border border-transparent px-3 text-sm font-bold text-white/40"
-            aria-disabled="true"
-          >
-            <Icon name="logout" size={18} />
-            تسجيل الخروج
-            <span className="ms-auto rounded-full bg-white/10 px-2 py-0.5 text-[10px]">قريباً</span>
-          </button>
+          {unlocked && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                lock();
+              }}
+              className="flex min-h-11 w-full items-center gap-3 rounded-md border border-transparent px-3 text-sm font-bold text-white/70 hover:bg-white/8 hover:text-white"
+            >
+              <Icon name="logout" size={18} />
+              قفل التطبيق
+            </button>
+          )}
           <p className="px-3 pb-1 pt-3 text-[11px] leading-relaxed text-white/45">
             دفتر محاسبة شخصي — بساطه تك لا يتصل بشبكة فودافون ولا ينفذ عمليات حقيقية.
           </p>

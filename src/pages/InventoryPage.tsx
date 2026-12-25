@@ -11,8 +11,9 @@ import { AssetFormDialog } from "../components/AssetFormDialog";
 import { SummaryCard } from "../components/SummaryCard";
 import { useLoading } from "../hooks/useData";
 import { useShopView, useSupplierInvoices } from "../hooks/useShop";
+import { groupStockRowsBySupplier, supplierOutstanding, UNASSIGNED_SUPPLIER_KEY } from "../shop";
 import type { Product, ShopAsset } from "../shop/types";
-import { formatEgp } from "../utils/format";
+import { formatDate, formatEgp } from "../utils/format";
 import { deleteAsset } from "../services/assetsService";
 import { useToast } from "../components/Toast";
 import { Link } from "react-router";
@@ -37,6 +38,7 @@ export function InventoryPage() {
   const toast = useToast();
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
+  const [supplierFilter, setSupplierFilter] = useState("all");
   const [target, setTarget] = useState<{ product: Product; mode: "in" | "count" } | undefined>();
   const [assetForm, setAssetForm] = useState<{ open: boolean; asset?: ShopAsset }>({ open: false });
   const [supplierInvoiceOpen, setSupplierInvoiceOpen] = useState(false);
@@ -46,13 +48,25 @@ export function InventoryPage() {
   const rows = useMemo(() => {
     if (!view) return [];
     const q = query.trim().toLowerCase();
+    const supplierById = new Map(view.suppliers.map((supplier) => [supplier.id, supplier]));
     return view.rows.filter((r) => {
       if (filter === "low" && r.status !== "low") return false;
       if (filter === "out" && r.status !== "out") return false;
       if (q && !r.product.name.toLowerCase().includes(q) && !r.product.barcode.toLowerCase().includes(q)) return false;
+      if (supplierFilter !== "all") {
+        const supplier = r.product.supplierId ? supplierById.get(r.product.supplierId) : undefined;
+        const groupKey = supplier?.id ?? UNASSIGNED_SUPPLIER_KEY;
+        if (groupKey !== supplierFilter) return false;
+      }
       return true;
     });
-  }, [view, filter, query]);
+  }, [view, filter, query, supplierFilter]);
+
+  const groups = useMemo(
+    () => groupStockRowsBySupplier(rows, view?.suppliers ?? []),
+    [rows, view],
+  );
+  const outstanding = supplierOutstanding(supplierInvoices ?? []);
 
   const costOf = (p: Product): number => p.costPiastres ?? 0;
 
@@ -84,7 +98,7 @@ export function InventoryPage() {
 
   return (
     <div className="space-y-5">
-      <section aria-label="إجماليات المخزون" className="grid gap-4 sm:grid-cols-3">
+      <section aria-label="إجماليات المخزون" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <SummaryCard label="إجمالي القطع" amount={`${view.totals.pieces}`} tone="brand" icon="box" sub={`${view.totals.products} منتج`} />
         <SummaryCard label="قيمة المخزون" amount={formatEgp(view.totals.stockValue)} tone="cash" icon="wallet" sub="بسعر البيع" />
         <SummaryCard
@@ -93,6 +107,13 @@ export function InventoryPage() {
           tone={view.low.length > 0 ? "neg" : "pos"}
           icon="alert"
           sub={view.low.length > 0 ? "نفد أو منخفض" : "كل المنتجات متوفرة"}
+        />
+        <SummaryCard
+          label="مستحق للموردين"
+          amount={formatEgp(outstanding)}
+          tone={outstanding > 0 ? "neg" : "pos"}
+          icon="user"
+          sub="المتبقي من فواتير الموردين الآجلة"
         />
       </section>
 
@@ -233,9 +254,21 @@ export function InventoryPage() {
             {supplierInvoices.slice(0, 8).map((invoice) => (
               <li key={invoice.id} className="grid gap-3 p-4 sm:grid-cols-[1fr_auto_auto_auto] sm:items-center">
                 <div className="min-w-0">
-                  <p className="font-bold">{invoice.supplierName}</p>
+                  <p className="font-bold">
+                    {invoice.supplierId ? (
+                      <Link
+                        to={`/shop/suppliers/${invoice.supplierId}`}
+                        className="text-cash underline underline-offset-4"
+                      >
+                        {invoice.supplierName}
+                      </Link>
+                    ) : (
+                      invoice.supplierName
+                    )}
+                  </p>
                   <p className="text-xs text-ink-3">
                     فاتورة #{invoice.number}{invoice.reference ? ` · ${invoice.reference}` : ""}
+                    {invoice.dueDateIso ? ` · استحقاق ${formatDate(invoice.dueDateIso)}` : ""}
                   </p>
                   <p className="mt-1 text-xs text-ink-3">{invoice.lines.length} منتجات · {invoice.lines.reduce((sum, line) => sum + line.qty, 0)} قطعة</p>
                 </div>
@@ -273,6 +306,21 @@ export function InventoryPage() {
             </button>
           ))}
         </div>
+        <div className="flex items-center gap-2 rounded-md border border-line bg-card px-3">
+          <label htmlFor="inv-supplier-filter" className="shrink-0 text-xs font-bold text-ink-2">المورد</label>
+          <select
+            id="inv-supplier-filter"
+            value={supplierFilter}
+            onChange={(e) => setSupplierFilter(e.target.value)}
+            className="h-9 bg-transparent text-sm font-bold text-ink outline-none"
+          >
+            <option value="all">كل الموردين</option>
+            {view.suppliers.map((supplier) => (
+              <option key={supplier.id} value={supplier.id}>{supplier.name}</option>
+            ))}
+            <option value={UNASSIGNED_SUPPLIER_KEY}>بدون مورد</option>
+          </select>
+        </div>
         <div className="relative min-w-52 flex-1">
           <Icon name="filter" size={16} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-ink-3" />
           <input
@@ -301,41 +349,59 @@ export function InventoryPage() {
       ) : rows.length === 0 ? (
         <EmptyState icon="filter" title="لا توجد نتائج" description="غيّر التصفية أو كلمة البحث." />
       ) : (
-        <ul className="divide-y divide-line rounded-lg border border-line bg-card" aria-label="أرصدة المنتجات">
-          {rows.map(({ product, stock, status }) => (
-            <li key={product.id} className="flex flex-wrap items-center gap-3 p-4">
-              <div className="min-w-44 flex-1">
-                <p className="font-bold">{product.name}</p>
-                <p dir="ltr" className="mt-0.5 text-start font-mono text-xs text-ink-3">
-                  {product.barcode}
-                </p>
+        <div className="space-y-6">
+          {groups.map((group) => (
+            <section key={group.key} aria-labelledby={`inv-group-${group.key}`} className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 id={`inv-group-${group.key}`} className="text-base font-extrabold">
+                  {group.supplier?.name ?? "منتجات بدون مورد"}{" "}
+                  <span className="text-xs font-bold text-ink-3">({group.rows.length} منتج)</span>
+                </h2>
+                <Link
+                  to={`/shop/suppliers/${group.key}`}
+                  className="text-sm font-bold text-cash underline underline-offset-4"
+                >
+                  {group.supplier ? "فتح صفحة المورد" : "عرض المنتجات بدون مورد"}
+                </Link>
               </div>
+              <ul className="divide-y divide-line rounded-lg border border-line bg-card" aria-label={`أرصدة منتجات ${group.supplier?.name ?? "بدون مورد"}`}>
+                {group.rows.map(({ product, stock, status }) => (
+                  <li key={product.id} className="flex flex-wrap items-center gap-3 p-4">
+                    <div className="min-w-44 flex-1">
+                      <p className="font-bold">{product.name}</p>
+                      <p dir="ltr" className="mt-0.5 text-start font-mono text-xs text-ink-3">
+                        {product.barcode}
+                      </p>
+                    </div>
 
-              <div className="text-end">
-                <p className="bidi text-lg font-extrabold">{stock} قطعة</p>
-                <p className="bidi text-xs text-ink-3">{formatEgp(product.pricePiastres)} للقطعة</p>
-                {costOf(product) > 0 && (
-                  <p className="bidi text-[11px] text-ink-3">
-                    جملة: {formatEgp(costOf(product))} · تكلفة الكل: {formatEgp(costOf(product) * Math.max(0, stock))}
-                  </p>
-                )}
-              </div>
+                    <div className="text-end">
+                      <p className="bidi text-lg font-extrabold">{stock} قطعة</p>
+                      <p className="bidi text-xs text-ink-3">{formatEgp(product.pricePiastres)} للقطعة</p>
+                      {costOf(product) > 0 && (
+                        <p className="bidi text-[11px] text-ink-3">
+                          جملة: {formatEgp(costOf(product))} · تكلفة الكل: {formatEgp(costOf(product) * Math.max(0, stock))}
+                        </p>
+                      )}
+                    </div>
 
-              <StockBadge status={status} />
+                    <StockBadge status={status} />
 
-              <div className="flex gap-2">
-                <Button type="button" variant="quiet" className="h-9 px-3" onClick={() => setTarget({ product, mode: "in" })}>
-                  <Icon name="plus" size={14} />
-                  إدخال
-                </Button>
-                <Button type="button" variant="secondary" className="h-9 px-3" onClick={() => setTarget({ product, mode: "count" })}>
-                  <Icon name="list" size={14} />
-                  جرد
-                </Button>
-              </div>
-            </li>
+                    <div className="flex gap-2">
+                      <Button type="button" variant="quiet" className="h-9 px-3" onClick={() => setTarget({ product, mode: "in" })}>
+                        <Icon name="plus" size={14} />
+                        إدخال
+                      </Button>
+                      <Button type="button" variant="secondary" className="h-9 px-3" onClick={() => setTarget({ product, mode: "count" })}>
+                        <Icon name="list" size={14} />
+                        جرد
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
           ))}
-        </ul>
+        </div>
       )}
 
       <StockDialog

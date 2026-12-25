@@ -78,6 +78,9 @@ export function validateProductForm(
     if (!cost.ok) errors.cost = cost.error;
     else costPiastres = cost.piastres;
   }
+  if (price.ok && !errors.cost && costPiastres > price.piastres) {
+    errors.cost = "سعر الجملة لا يمكن أن يكون أعلى من سعر البيع";
+  }
 
   if (Object.keys(errors).length > 0) return { errors };
   if (!price.ok) return { errors };

@@ -23,13 +23,16 @@ import {
   type ShopCashAccount,
   type SoldItem,
   type StockRow,
+  type Supplier,
   type SupplierInvoice,
+  type SupplierPayment,
 } from "../shop";
 import { listAssets } from "../services/assetsService";
 import { listProducts } from "../services/productsService";
 import { allStockMoves, listReceipts } from "../services/receiptsService";
 import { listReturns } from "../services/returnsService";
 import { listSupplierInvoices } from "../services/supplierInvoicesService";
+import { listSuppliers, listSupplierPayments } from "../services/suppliersService";
 import { listDiscountCoupons } from "../services/discountCouponsService";
 import { listFundContributions, listShopExpenses } from "../services/shopFinanceService";
 import { getShopCashOverview, listShopCashAccounts, type ShopCashOverview } from "../services/shopCashService";
@@ -62,6 +65,14 @@ export function useReturns(): SaleReturn[] | undefined {
 
 export function useSupplierInvoices(): SupplierInvoice[] | undefined {
   return useLiveQuery(() => listSupplierInvoices(), []);
+}
+
+export function useSuppliers(): Supplier[] | undefined {
+  return useLiveQuery(() => listSuppliers(), []);
+}
+
+export function useSupplierPayments(): SupplierPayment[] | undefined {
+  return useLiveQuery(() => listSupplierPayments(), []);
 }
 
 export function useDiscountCoupons(): DiscountCoupon[] | undefined {
@@ -97,6 +108,8 @@ export interface ShopView {
   receipts: Receipt[]; // newest first
   returns: SaleReturn[]; // newest first
   supplierInvoices: SupplierInvoice[]; // newest first
+  suppliers: Supplier[];
+  supplierPayments: SupplierPayment[]; // newest first
   expenses: ShopExpense[]; // newest first
   fundContributions: ShopFundContribution[]; // newest first
   cashAccounts: ShopCashAccount[];
@@ -118,18 +131,32 @@ export interface ShopView {
 
 export function useShopView(): ShopView | undefined {
   const data = useLiveQuery(async () => {
-    const [products, receipts, returns, moves, assets, supplierInvoices, expenses, fundContributions, cashAccounts] = await Promise.all([
+    const [products, receipts, returns, moves, assets, supplierInvoices, suppliers, supplierPayments, expenses, fundContributions, cashAccounts] = await Promise.all([
       listProducts(true),
       listReceipts(),
       listReturns(),
       allStockMoves(),
       listAssets(),
       listSupplierInvoices(),
+      listSuppliers(),
+      listSupplierPayments(),
       listShopExpenses(),
       listFundContributions(),
       listShopCashAccounts(true),
     ]);
-    return { products, receipts, returns, moves, assets, supplierInvoices, expenses, fundContributions, cashAccounts };
+    return {
+      products,
+      receipts,
+      returns,
+      moves,
+      assets,
+      supplierInvoices,
+      suppliers,
+      supplierPayments,
+      expenses,
+      fundContributions,
+      cashAccounts,
+    };
   }, []);
 
   return useMemo(() => {
@@ -145,6 +172,8 @@ export function useShopView(): ShopView | undefined {
       receipts: data.receipts,
       returns: data.returns,
       supplierInvoices: data.supplierInvoices,
+      suppliers: data.suppliers,
+      supplierPayments: data.supplierPayments,
       expenses: data.expenses,
       fundContributions: data.fundContributions,
       cashAccounts: data.cashAccounts,

@@ -45,6 +45,25 @@ export interface ShopCashMove {
   createdAtIso: string;
 }
 
+/** Supplier (مورد) — optional owner grouping for products; products may have no supplier. */
+export interface Supplier {
+  id: string;
+  name: string;
+  phone?: string;
+  note?: string;
+  createdAtIso: string;
+}
+
+/** A supplier payment actually paid on its createdAt date — deducted from the daily drawer. */
+export interface SupplierPayment {
+  id: string;
+  supplierId: string;
+  invoiceId?: string;
+  amountPiastres: number;
+  note?: string;
+  createdAtIso: string;
+}
+
 /** Catalog row — the product itself. Stock is derived from StockMoves, never stored here. */
 export interface Product {
   id: string;
@@ -52,6 +71,8 @@ export interface Product {
   name: string;
   pricePiastres: number; // sell price — the ONLY price POS shows
   costPiastres?: number; // wholesale price (سعر الجملة) — capital tracking only; missing → 0 (old rows)
+  /** Optional supplier grouping; products without a supplier are valid. */
+  supplierId?: string;
   createdAtIso: string;
   archivedAtIso?: string;
 }
@@ -156,8 +177,12 @@ export interface SupplierInvoiceLine {
 export interface SupplierInvoice {
   id: string;
   number: number;
+  /** Linked supplier row; missing only on legacy data before supplier pages. */
+  supplierId?: string;
   supplierName: string;
   reference?: string;
+  /** Optional deferred-payment due date (paid after a period). */
+  dueDateIso?: string;
   lines: SupplierInvoiceLine[];
   totalPiastres: number;
   paidPiastres: number;

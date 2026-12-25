@@ -1,5 +1,7 @@
-import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router";
 import { AppShell } from "./components/AppShell";
+import { AuthProvider, LockScreen, useAuth } from "./components/AuthGate";
+import { BackupSyncBridge } from "./components/BackupSyncBridge";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Icon } from "./components/Icon";
 import { ToastProvider } from "./components/Toast";
@@ -20,7 +22,9 @@ import { ReturnsPage } from "./pages/ReturnsPage";
 import { ExpensesPage } from "./pages/ExpensesPage";
 import { CouponsPage } from "./pages/CouponsPage";
 import { ShopCashPage } from "./pages/ShopCashPage";
-import { BackupSyncBridge } from "./components/BackupSyncBridge";
+import { SuppliersPage } from "./pages/SuppliersPage";
+import { SupplierDetailsPage } from "./pages/SupplierDetailsPage";
+import { isUnlockedRoute } from "./validation/password";
 
 /** Content (error-boundary wrapped). */
 function Page() {
@@ -51,8 +55,29 @@ function RoutesContent() {
       <Route path="/shop/coupons" element={<CouponsPage />} />
       <Route path="/shop/returns" element={<ReturnsPage />} />
       <Route path="/shop/cash" element={<ShopCashPage />} />
+      <Route path="/shop/suppliers" element={<SuppliersPage />} />
+      <Route path="/shop/suppliers/:id" element={<SupplierDetailsPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+  );
+}
+
+function AppContent() {
+  const { unlocked } = useAuth();
+  const location = useLocation();
+  const canOpen = unlocked || isUnlockedRoute(location.pathname);
+
+  if (!canOpen) {
+    return <LockScreen />;
+  }
+
+  return (
+    <>
+      <BackupSyncBridge />
+      <AppShell>
+        <Page />
+      </AppShell>
+    </>
   );
 }
 
@@ -60,10 +85,9 @@ export default function App() {
   return (
     <BrowserRouter>
       <ToastProvider>
-        <BackupSyncBridge />
-        <AppShell>
-          <Page />
-        </AppShell>
+        <AuthProvider>
+          <AppContent />
+        </AuthProvider>
       </ToastProvider>
     </BrowserRouter>
   );

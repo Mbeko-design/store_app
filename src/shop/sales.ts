@@ -1,5 +1,13 @@
 import { isWithin } from "../utils/dates";
-import type { PaymentMethod, Product, Receipt, ReceiptLine, SaleReturn, SupplierInvoice } from "./types";
+import type {
+  PaymentMethod,
+  Product,
+  Receipt,
+  ReceiptLine,
+  SaleReturn,
+  SupplierInvoice,
+  SupplierPayment,
+} from "./types";
 
 /**
  * Sales/report math — derived from saved receipts and return records.
@@ -185,11 +193,6 @@ export function supplierPaymentsTotal(invoices: SupplierInvoice[]): number {
   return invoices.reduce((sum, invoice) => sum + invoice.paidPiastres, 0);
 }
 
-/** Net sales less paid supplier invoices; this does not change the sales total itself. */
-export function salesAfterSupplierPayments(salesPiastres: number, paidPiastres: number): number {
-  return salesPiastres - paidPiastres;
-}
-
 export interface SalesProfit {
   profitPiastres: number;
   uncostedLineCount: number;
@@ -315,4 +318,45 @@ export function todayRange(now: Date = new Date()): { start: Date; end: Date } {
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
   const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
   return { start, end };
+}
+
+export interface DailyDrawerSummary {
+  cashSalesPiastres: number;
+  cashReturnsPiastres: number;
+  supplierPaymentsPiastres: number;
+  drawerPiastres: number;
+}
+
+/**
+ * الدرج اليومي: starts at zero every local day, fills with today's CASH sales
+ * minus today's non-voided CASH returns, then deducts supplier payments paid today.
+ * Supplier payments reduce the drawer only — never the sales report total.
+ */
+export function dailyDrawer(
+  receipts: Receipt[],
+  returns: SaleReturn[],
+  supplierPayments: SupplierPayment[],
+  now: Date = new Date(),
+): DailyDrawerSummary {
+  const { start, end } = todayRange(now);
+  const cashSalesPiastres = receipts
+    .filter((receipt) => receipt.paymentMethod === "cash" && isWithin(receipt.createdAtIso, start, end))
+    .reduce((sum, receipt) => sum + receipt.totalPiastres, 0);
+  const cashReturnsPiastres = returns
+    .filter((record) => !record.voidedAtIso && record.paymentMethod === "cash" && isWithin(record.createdAtIso, start, end))
+    .reduce((sum, record) => sum + record.totalPiastres, 0);
+  const supplierPaymentsPiastres = supplierPayments
+    .filter((payment) => isWithin(payment.createdAtIso, start, end))
+    .reduce((sum, payment) => sum + payment.amountPiastres, 0);
+  return {
+    cashSalesPiastres,
+    cashReturnsPiastres,
+    supplierPaymentsPiastres,
+    drawerPiastres: cashSalesPiastres - cashReturnsPiastres - supplierPaymentsPiastres,
+  };
+}
+
+/** Total unpaid balance for a supplier's invoices. */
+export function supplierOutstanding(invoices: SupplierInvoice[]): number {
+  return invoices.reduce((sum, invoice) => sum + invoice.remainingPiastres, 0);
 }

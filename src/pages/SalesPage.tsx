@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { Button } from "../components/Button";
 import { EmptyState } from "../components/EmptyState";
@@ -12,10 +12,10 @@ import { useLoading } from "../hooks/useData";
 import { useShopView } from "../hooks/useShop";
 import {
   averageReceipt,
+  dailyDrawer,
   salesProfit,
-  salesAfterSupplierPayments,
   salesTotal,
-  supplierPaymentsTotal,
+  supplierPaymentRecordsTotal,
   profitAfterExpensesAndFund,
   shopExpensesTotal,
   fundContributionsTotal,
@@ -86,6 +86,15 @@ export function SalesPage() {
   const [toDate, setToDate] = useState(() => dateInputValue(new Date()));
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [editingReceipt, setEditingReceipt] = useState<Receipt | null>(null);
+  const [todayKey, setTodayKey] = useState(() => new Date().toDateString());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const next = new Date().toDateString();
+      setTodayKey((previous) => (previous === next ? previous : next));
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const periodReceipts = useMemo(
     () => recordsInPeriod(view?.receipts ?? [], period, fromDate, toDate),
@@ -95,9 +104,14 @@ export function SalesPage() {
     () => recordsInPeriod(view?.returns ?? [], period, fromDate, toDate),
     [view, period, fromDate, toDate],
   );
-  const periodSupplierInvoices = useMemo(
-    () => recordsInPeriod(view?.supplierInvoices ?? [], period, fromDate, toDate),
+  const periodSupplierPayments = useMemo(
+    () => recordsInPeriod(view?.supplierPayments ?? [], period, fromDate, toDate),
     [view, period, fromDate, toDate],
+  );
+  const daily = useMemo(
+    () => dailyDrawer(view?.receipts ?? [], view?.returns ?? [], view?.supplierPayments ?? []),
+    // `todayKey` refreshes the drawer window when the local day changes.
+    [view, todayKey],
   );
   const periodExpenses = useMemo(
     () => recordsInPeriod(view?.expenses ?? [], period, fromDate, toDate),
@@ -118,10 +132,7 @@ export function SalesPage() {
 
   const sold = useMemo(() => soldItems(filtered, filteredReturns), [filtered, filteredReturns]);
   const total = useMemo(() => salesTotal(filtered, filteredReturns), [filtered, filteredReturns]);
-  const netAfterSupplierPayments = salesAfterSupplierPayments(
-    salesTotal(periodReceipts, periodReturns),
-    supplierPaymentsTotal(periodSupplierInvoices),
-  );
+  const periodSupplierPaymentsTotal = supplierPaymentRecordsTotal(periodSupplierPayments);
   const average = useMemo(() => averageReceipt(filtered, filteredReturns), [filtered, filteredReturns]);
   const profit = useMemo(
     () => salesProfit(filtered, view?.products ?? [], filteredReturns),
@@ -165,6 +176,34 @@ export function SalesPage() {
         <Link to="/shop/returns" className="px-4 py-3 text-sm font-bold text-ink-2 hover:text-brand">المرتجعات</Link>
       </nav>
 
+      {/* اليومية: daily drawer resets to zero every day and is reduced by supplier payments */}
+      <section aria-labelledby="daily-drawer-heading" className="space-y-3">
+        <h2 id="daily-drawer-heading" className="text-lg font-extrabold">الدرج اليومي</h2>
+        <SummaryCard
+          label="الدرج اليومي"
+          amount={formatEgp(daily.drawerPiastres)}
+          tone={daily.drawerPiastres < 0 ? "neg" : "pos"}
+          icon="wallet"
+          sub="يبدأ من الصفر كل يوم · مبيعات اليوم النقدية ناقص المرتجعات النقدية ومدفوعات الموردين اليوم"
+          footer={
+            <dl className="mt-3 grid gap-2 border-t border-line pt-3 text-sm sm:grid-cols-3">
+              <div className="rounded-md bg-page p-2.5">
+                <dt className="text-xs text-ink-3">مبيعات نقدية اليوم</dt>
+                <dd className="bidi mt-0.5 font-extrabold text-pos">{formatEgp(daily.cashSalesPiastres)}</dd>
+              </div>
+              <div className="rounded-md bg-page p-2.5">
+                <dt className="text-xs text-ink-3">مرتجعات نقدية اليوم</dt>
+                <dd className="bidi mt-0.5 font-extrabold text-neg">−{formatEgp(daily.cashReturnsPiastres)}</dd>
+              </div>
+              <div className="rounded-md bg-page p-2.5">
+                <dt className="text-xs text-ink-3">مدفوعات موردين اليوم</dt>
+                <dd className="bidi mt-0.5 font-extrabold text-neg">−{formatEgp(daily.supplierPaymentsPiastres)}</dd>
+              </div>
+            </dl>
+          }
+        />
+      </section>
+
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-3">
         <div role="group" aria-label="الفترة" className="flex rounded-md border border-line bg-card p-1">
@@ -207,11 +246,11 @@ export function SalesPage() {
         />
         <SummaryCard label="متوسط الفاتورة" amount={formatEgp(average)} tone="cash" icon="table" />
         <SummaryCard
-          label="المتاح بعد مدفوعات الموردين"
-          amount={formatEgp(netAfterSupplierPayments)}
-          tone={netAfterSupplierPayments < 0 ? "neg" : "cash"}
+          label="مدفوعات الموردين في الفترة"
+          amount={formatEgp(periodSupplierPaymentsTotal)}
+          tone="cash"
           icon="wallet"
-          sub={`للفترة المحددة وكل طرق الدفع · المدفوع للموردين ${formatEgp(supplierPaymentsTotal(periodSupplierInvoices))} · الآجل غير مخصوم`}
+          sub="تُخصم من الدرج اليومي فقط ولا تُخصم من إجمالي المبيعات"
         />
         <SummaryCard
           label="الربح بعد المصروفات ودعم الصندوق"

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Product } from "../shop/types";
 import { createProduct, findByBarcode, updateProduct } from "../services/productsService";
-import { useProducts } from "../hooks/useShop";
+import { createSupplier } from "../services/suppliersService";
+import { useProducts, useSuppliers } from "../hooks/useShop";
 import { normalizeBarcode, parseQty, validateProductForm } from "../validation/shop";
 import { piastresToEgp } from "../utils/money";
 import { useToast } from "./Toast";
@@ -17,6 +18,7 @@ interface FormErrors {
   price?: string;
   cost?: string;
   qty?: string;
+  supplier?: string;
 }
 
 /**
@@ -29,6 +31,7 @@ export function ProductFormDialog({
   open,
   product,
   barcodePreset = "",
+  defaultSupplierId,
   onClose,
   onSaved,
   onStockInShortcut,
@@ -38,12 +41,15 @@ export function ProductFormDialog({
   product?: Product;
   /** Barcode captured elsewhere (e.g., POS scanned an unknown code). */
   barcodePreset?: string;
+  /** Preselect a supplier when creating a product from that supplier's page. */
+  defaultSupplierId?: string;
   onClose: () => void;
   onSaved?: (saved: Product) => void;
   /** Existing product scanned in create mode → parent opens the stock-in dialog. */
   onStockInShortcut?: (existing: Product) => void;
 }) {
   const all = useProducts() ?? [];
+  const suppliers = useSuppliers() ?? [];
   const toast = useToast();
   const nameRef = useRef<HTMLInputElement>(null);
   const [barcode, setBarcode] = useState("");
@@ -51,7 +57,8 @@ export function ProductFormDialog({
   const [priceEgp, setPriceEgp] = useState("");
   const [costEgp, setCostEgp] = useState("");
   const [initialQty, setInitialQty] = useState("0");
-  const [supplierName, setSupplierName] = useState("");
+  const [supplierChoice, setSupplierChoice] = useState("");
+  const [newSupplierName, setNewSupplierName] = useState("");
   const [errors, setErrors] = useState<FormErrors>({});
   const [saving, setSaving] = useState(false);
   const [existing, setExisting] = useState<Product | null>(null);
@@ -66,8 +73,9 @@ export function ProductFormDialog({
     setPriceEgp(product ? String(piastresToEgp(product.pricePiastres)) : "");
     setCostEgp(product ? String(piastresToEgp(product.costPiastres ?? 0)) : "");
     setInitialQty("0");
-    setSupplierName("");
-  }, [open, product, barcodePreset]);
+    setSupplierChoice(product ? (product.supplierId ?? "") : (defaultSupplierId ?? ""));
+    setNewSupplierName("");
+  }, [open, product, barcodePreset, defaultSupplierId]);
 
   useEffect(() => {
     if (!open) return;
@@ -94,31 +102,68 @@ export function ProductFormDialog({
     nameRef.current?.focus();
   };
 
+  const resolveSupplierId = async (): Promise<{ id: string | null } | { error: string }> => {
+    if (supplierChoice !== "__new__") return { id: supplierChoice || null };
+    const trimmed = newSupplierName.trim();
+    if (!trimmed) return { error: "اسم المورد الجديد مطلوب" };
+    if (trimmed.length > 80) return { error: "الاسم طويل جدًا (80 حرفًا كحد أقصى)" };
+    const key = trimmed.toLocaleLowerCase("ar");
+    const existingSupplier = suppliers.find((supplier) => supplier.name.toLocaleLowerCase("ar") === key);
+    if (existingSupplier) return { id: existingSupplier.id };
+    try {
+      const created = await createSupplier({ name: trimmed });
+      return { id: created.id };
+    } catch (err) {
+      const code = err instanceof Error ? err.message : "";
+      if (code === "duplicate_supplier") return { error: "يوجد مورد بهذا الاسم بالفعل" };
+      if (code === "invalid_supplier") return { error: "اسم المورد غير صالح" };
+      return { error: "تعذر إضافة المورد" };
+    }
+  };
+
   const submit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (saving) return; // double-submit guard
+    const needsNewSupplierName = supplierChoice === "__new__" && !newSupplierName.trim();
 
     if (product) {
-      // Edit: name + sell/wholesale prices (barcode shown read-only).
+      // Edit: name + sell/wholesale prices + supplier (barcode shown read-only).
       const { errors: errs, values } = validateProductForm(
         { barcode: product.barcode, name, priceEgp, costEgp },
         all,
         product.id,
       );
-      setErrors(errs);
-      if (!values) return;
+      const allErrors: FormErrors = {
+        ...errs,
+        ...(needsNewSupplierName ? { supplier: "اسم المورد الجديد مطلوب" } : {}),
+      };
+      setErrors(allErrors);
+      if (!values || needsNewSupplierName) return;
       setSaving(true);
       try {
+        const resolved = await resolveSupplierId();
+        if ("error" in resolved) {
+          setErrors((current) => ({ ...current, supplier: resolved.error }));
+          return;
+        }
         const saved = await updateProduct(product.id, {
           name: values.name,
           pricePiastres: values.pricePiastres,
           costPiastres: values.costPiastres,
+          supplierId: resolved.id,
         });
         toast.success("تم تحديث المنتج");
         onSaved?.(saved);
         onClose();
-      } catch {
-        toast.error("تعذر حفظ المنتج");
+      } catch (err) {
+        const code = err instanceof Error ? err.message : "";
+        if (code === "cost_exceeds_price") {
+          setErrors((current) => ({ ...current, cost: "سعر الجملة لا يمكن أن يكون أعلى من سعر البيع" }));
+        } else if (code === "supplier_not_found") {
+          toast.error("المورد المختار غير موجود");
+        } else {
+          toast.error("تعذر حفظ المنتج");
+        }
       } finally {
         setSaving(false);
       }
@@ -129,13 +174,24 @@ export function ProductFormDialog({
     const { errors: errs, values } = validateProductForm({ barcode, name, priceEgp, costEgp }, all);
     const allErrors: FormErrors = { ...errs };
     if (!qty.ok) allErrors.qty = qty.error;
+    if (needsNewSupplierName) allErrors.supplier = "اسم المورد الجديد مطلوب";
     setErrors(allErrors);
-    if (!values || !qty.ok) return;
+    if (!values || !qty.ok || needsNewSupplierName) return;
 
     const printWindow = qty.qty > 0 ? reserveBarcodePrintWindow() : null;
     setSaving(true);
     try {
-      const saved = await createProduct({ ...values, initialQty: qty.qty, supplierName });
+      const resolved = await resolveSupplierId();
+      if ("error" in resolved) {
+        printWindow?.close();
+        setErrors((current) => ({ ...current, supplier: resolved.error }));
+        return;
+      }
+      const saved = await createProduct({
+        ...values,
+        initialQty: qty.qty,
+        ...(resolved.id ? { supplierId: resolved.id } : {}),
+      });
       toast.success("تم تسجيل المنتج");
       if (qty.qty > 0) {
         if (printWindow) {
@@ -154,8 +210,13 @@ export function ProductFormDialog({
       onClose();
     } catch (err) {
       printWindow?.close();
-      if (err instanceof Error && err.message === "duplicate_barcode") {
+      const code = err instanceof Error ? err.message : "";
+      if (code === "duplicate_barcode") {
         setErrors((e) => ({ ...e, barcode: "هذا الباركود مسجل لمنتج آخر" }));
+      } else if (code === "cost_exceeds_price") {
+        setErrors((e) => ({ ...e, cost: "سعر الجملة لا يمكن أن يكون أعلى من سعر البيع" }));
+      } else if (code === "supplier_not_found") {
+        toast.error("المورد المختار غير موجود");
       } else {
         toast.error("تعذر حفظ المنتج");
       }
@@ -295,39 +356,64 @@ export function ProductFormDialog({
             />
           </Field>
 
+          <Field label="المورد (اختياري)" htmlFor="prod-supplier" hint="يمكن ترك المنتج بدون مورد">
+            <select
+              id="prod-supplier"
+              value={supplierChoice}
+              onChange={(e) => {
+                setSupplierChoice(e.target.value);
+                setErrors((current) => ({ ...current, supplier: undefined }));
+              }}
+              className={inputCls}
+            >
+              <option value="">بدون مورد</option>
+              {suppliers.map((supplier) => (
+                <option key={supplier.id} value={supplier.id}>
+                  {supplier.name}
+                </option>
+              ))}
+              <option value="__new__">+ مورد جديد…</option>
+            </select>
+          </Field>
+
+          {supplierChoice === "__new__" && (
+            <Field label="اسم المورد الجديد" htmlFor="prod-new-supplier" error={errors.supplier} required>
+              <input
+                id="prod-new-supplier"
+                type="text"
+                maxLength={80}
+                value={newSupplierName}
+                onChange={(e) => {
+                  setNewSupplierName(e.target.value);
+                  setErrors((current) => ({ ...current, supplier: undefined }));
+                }}
+                placeholder="اسم المورد"
+                aria-invalid={errors.supplier ? true : undefined}
+                className={`${inputCls} ${errors.supplier ? "border-neg" : ""}`}
+              />
+            </Field>
+          )}
+
           {!isEdit && (
-            <>
-              <Field
-                label="الكمية الابتدائية"
-                htmlFor="prod-qty"
-                error={errors.qty}
-                hint="عدد القطع الموجودة الآن؛ ستُطبع ملصقات بالعدد نفسه (0 = دون طباعة)"
-              >
-                <input
-                  id="prod-qty"
-                  type="text"
-                  inputMode="numeric"
-                  value={initialQty}
-                  onChange={(e) => {
-                    setInitialQty(e.target.value);
-                    setErrors((er) => ({ ...er, qty: undefined }));
-                  }}
-                  aria-invalid={errors.qty ? true : undefined}
-                  className={`${inputCls} ${errors.qty ? "border-neg" : ""}`}
-                />
-              </Field>
-              <Field label="اسم المورد (اختياري)" htmlFor="prod-supplier">
-                <input
-                  id="prod-supplier"
-                  type="text"
-                  maxLength={80}
-                  value={supplierName}
-                  onChange={(e) => setSupplierName(e.target.value)}
-                  placeholder="المورد الذي اشتريت منه الكمية الابتدائية"
-                  className={inputCls}
-                />
-              </Field>
-            </>
+            <Field
+              label="الكمية الابتدائية"
+              htmlFor="prod-qty"
+              error={errors.qty}
+              hint="عدد القطع الموجودة الآن؛ ستُطبع ملصقات بالعدد نفسه (0 = دون طباعة)"
+            >
+              <input
+                id="prod-qty"
+                type="text"
+                inputMode="numeric"
+                value={initialQty}
+                onChange={(e) => {
+                  setInitialQty(e.target.value);
+                  setErrors((er) => ({ ...er, qty: undefined }));
+                }}
+                aria-invalid={errors.qty ? true : undefined}
+                className={`${inputCls} ${errors.qty ? "border-neg" : ""}`}
+              />
+            </Field>
           )}
 
           <div className="flex gap-3 pt-1">

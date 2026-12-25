@@ -5,6 +5,7 @@ import {
   cartCount,
   cartStockConflict,
   cartTotal,
+  dailyDrawer,
   discountForReturnedQuantity,
   lowStockRows,
   PAYMENT_LABEL,
@@ -16,7 +17,6 @@ import {
   returnableQuantityForReceipt,
   returnsTotal,
   salesProfit,
-  salesAfterSupplierPayments,
   supplierPaymentsTotal,
   fundContributionsTotal,
   profitAfterExpensesAndFund,
@@ -47,6 +47,7 @@ import type {
   ShopFundContribution,
   StockMove,
   SupplierInvoice,
+  SupplierPayment,
 } from "./types";
 
 // ---------- fixtures ----------
@@ -72,7 +73,7 @@ const move = (productId: string, type: StockMove["type"], qty: number): StockMov
 const receipt = (
   id: string,
   lines: Array<[productId: string, qty: number, priceEgp: number]>,
-  method: "cash" | "vodafone" = "cash",
+  method: "cash" | "vodafone" | "instapay" = "cash",
   iso = "2026-10-02T12:00:00.000Z",
 ): Receipt => ({
   id,
@@ -359,7 +360,7 @@ describe("receipt totals & aggregates", () => {
 });
 
 describe("supplier purchase payments", () => {
-  it("subtracts only amounts paid to suppliers, leaving invoice credit separate", () => {
+  it("reports amounts paid to suppliers independently from outstanding credit", () => {
     const invoice: SupplierInvoice = {
       id: "supplier-invoice-1",
       number: 1,
@@ -379,8 +380,57 @@ describe("supplier purchase payments", () => {
     };
 
     expect(supplierPaymentsTotal([invoice])).toBe(15_000);
-    expect(salesAfterSupplierPayments(50_000, supplierPaymentsTotal([invoice]))).toBe(35_000);
     expect(salesTotal([receipt("r1", [["a", 1, 500]])])).toBe(50_000);
+  });
+});
+
+describe("dailyDrawer — الدرج اليومي", () => {
+  const day = new Date(2026, 9, 30, 15, 0, 0);
+  const at = (date: Date) => date.toISOString();
+  const payment = (id: string, amountPiastres: number, createdAtIso: string): SupplierPayment => ({
+    id,
+    supplierId: "supplier-1",
+    amountPiastres,
+    createdAtIso,
+  });
+
+  it("starts from cash sales only, subtracts cash returns and today's supplier payments", () => {
+    const receipts: Receipt[] = [
+      { ...receipt("r1", [["a", 2, 100]], "cash", at(new Date(2026, 9, 30, 10))), totalPiastres: 20_000 },
+      { ...receipt("r2", [["a", 1, 50]], "vodafone", at(new Date(2026, 9, 30, 11))), totalPiastres: 5_000 },
+      { ...receipt("r3", [["a", 1, 40]], "instapay", at(new Date(2026, 9, 30, 12))), totalPiastres: 4_000 },
+    ];
+    const returns: SaleReturn[] = [
+      { ...saleReturn("ret1", [["a", 1, 20]]), totalPiastres: 2_000, paymentMethod: "cash", createdAtIso: at(new Date(2026, 9, 30, 13)) },
+      { ...saleReturn("ret2", [["a", 1, 10]]), totalPiastres: 1_000, paymentMethod: "vodafone", createdAtIso: at(new Date(2026, 9, 30, 13)) },
+      { ...saleReturn("ret3", [["a", 1, 5]]), totalPiastres: 500, paymentMethod: "cash", voidedAtIso: at(new Date(2026, 9, 30, 14)), createdAtIso: at(new Date(2026, 9, 30, 13)) },
+    ];
+    const payments: SupplierPayment[] = [
+      payment("p1", 3_000, at(new Date(2026, 9, 30, 14))),
+      payment("p0-yesterday", 9_000, at(new Date(2026, 9, 29, 14))),
+    ];
+
+    expect(dailyDrawer(receipts, returns, payments, day)).toEqual({
+      cashSalesPiastres: 20_000,
+      cashReturnsPiastres: 2_000,
+      supplierPaymentsPiastres: 3_000,
+      drawerPiastres: 15_000,
+    });
+  });
+
+  it("resets to zero on a new local day", () => {
+    const yesterday = new Date(2026, 9, 29, 15, 0, 0);
+    const receipts: Receipt[] = [
+      { ...receipt("r1", [["a", 1, 100]], "cash", at(yesterday)), totalPiastres: 10_000 },
+    ];
+    const payments: SupplierPayment[] = [payment("p1", 2_000, at(yesterday))];
+
+    expect(dailyDrawer(receipts, [], payments, day)).toEqual({
+      cashSalesPiastres: 0,
+      cashReturnsPiastres: 0,
+      supplierPaymentsPiastres: 0,
+      drawerPiastres: 0,
+    });
   });
 });
 
