@@ -11,6 +11,7 @@ import type {
   Supplier,
   SupplierInvoice,
   SupplierPayment,
+  SupplierReturn,
   DiscountCoupon,
   ShopCashAccount,
   ShopCashMove,
@@ -28,6 +29,7 @@ export interface SettingsRow {
     | "receiptSeq"
     | "returnSeq"
     | "supplierInvoiceSeq"
+    | "supplierReturnSeq"
     | "shopCashOpening"
     | "shopCashOpeningDate"
     | "shopCashStartedAt";
@@ -59,6 +61,7 @@ class CashyDB extends Dexie {
   shopCashMoves!: Table<ShopCashMove, string>;
   suppliers!: Table<Supplier, string>;
   supplierPayments!: Table<SupplierPayment, string>;
+  supplierReturns!: Table<SupplierReturn, string>;
 
   constructor() {
     super("cashy");
@@ -189,6 +192,10 @@ class CashyDB extends Dexie {
           }
         }
       });
+    // v12: supplier invoice returns (stock out, capital down, supplier payable down).
+    this.version(12).stores({
+      supplierReturns: "id, number, invoiceId, supplierId, createdAtIso",
+    });
   }
 }
 

@@ -26,12 +26,13 @@ import {
   type Supplier,
   type SupplierInvoice,
   type SupplierPayment,
+  type SupplierReturn,
 } from "../shop";
 import { listAssets } from "../services/assetsService";
 import { listProducts } from "../services/productsService";
 import { allStockMoves, listReceipts } from "../services/receiptsService";
 import { listReturns } from "../services/returnsService";
-import { listSupplierInvoices } from "../services/supplierInvoicesService";
+import { listSupplierInvoices, listSupplierReturns } from "../services/supplierInvoicesService";
 import { listSuppliers, listSupplierPayments } from "../services/suppliersService";
 import { listDiscountCoupons } from "../services/discountCouponsService";
 import { listFundContributions, listShopExpenses } from "../services/shopFinanceService";
@@ -110,6 +111,7 @@ export interface ShopView {
   supplierInvoices: SupplierInvoice[]; // newest first
   suppliers: Supplier[];
   supplierPayments: SupplierPayment[]; // newest first
+  supplierReturns: SupplierReturn[]; // newest first
   expenses: ShopExpense[]; // newest first
   fundContributions: ShopFundContribution[]; // newest first
   cashAccounts: ShopCashAccount[];
@@ -131,7 +133,7 @@ export interface ShopView {
 
 export function useShopView(): ShopView | undefined {
   const data = useLiveQuery(async () => {
-    const [products, receipts, returns, moves, assets, supplierInvoices, suppliers, supplierPayments, expenses, fundContributions, cashAccounts] = await Promise.all([
+    const [products, receipts, returns, moves, assets, supplierInvoices, suppliers, supplierPayments, supplierReturns, expenses, fundContributions, cashAccounts] = await Promise.all([
       listProducts(true),
       listReceipts(),
       listReturns(),
@@ -140,6 +142,7 @@ export function useShopView(): ShopView | undefined {
       listSupplierInvoices(),
       listSuppliers(),
       listSupplierPayments(),
+      listSupplierReturns(),
       listShopExpenses(),
       listFundContributions(),
       listShopCashAccounts(true),
@@ -153,6 +156,7 @@ export function useShopView(): ShopView | undefined {
       supplierInvoices,
       suppliers,
       supplierPayments,
+      supplierReturns,
       expenses,
       fundContributions,
       cashAccounts,
@@ -174,6 +178,7 @@ export function useShopView(): ShopView | undefined {
       supplierInvoices: data.supplierInvoices,
       suppliers: data.suppliers,
       supplierPayments: data.supplierPayments,
+      supplierReturns: data.supplierReturns,
       expenses: data.expenses,
       fundContributions: data.fundContributions,
       cashAccounts: data.cashAccounts,

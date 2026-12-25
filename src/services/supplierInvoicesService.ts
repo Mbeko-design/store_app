@@ -1,9 +1,11 @@
+import { stockOnHand } from "../shop/stock";
 import type {
   Product,
   Supplier,
   SupplierInvoice,
   SupplierInvoiceLine,
   SupplierPayment,
+  SupplierReturn,
   StockMove,
 } from "../shop/types";
 import { COUPON_CODE_PREFIX } from "../shop/coupons";
@@ -197,5 +199,157 @@ export async function listSupplierInvoices(): Promise<SupplierInvoice[]> {
   const invoices = await db.supplierInvoices.toArray();
   return invoices.sort((a, b) =>
     b.createdAtIso.localeCompare(a.createdAtIso) || b.number - a.number,
+  );
+}
+
+export async function listSupplierReturns(): Promise<SupplierReturn[]> {
+  const returns = await db.supplierReturns.toArray();
+  return returns.sort((a, b) =>
+    b.createdAtIso.localeCompare(a.createdAtIso) || b.number - a.number,
+  );
+}
+
+export interface SupplierReturnLineInput {
+  productId: string;
+  unitCostPiastres: number;
+  qty: number;
+}
+
+export interface SaveSupplierReturnInput {
+  invoiceId: string;
+  lines: SupplierReturnLineInput[];
+  note?: string;
+}
+
+export interface SaveSupplierReturnResult {
+  returnRecord: SupplierReturn;
+  invoice: SupplierInvoice;
+}
+
+/**
+ * Return goods from a supplier invoice back to the supplier:
+ * - stock decreases (signed negative adjustment),
+ * - capital (stock cost) therefore decreases automatically,
+ * - the supplier payable drops by the return value; any excess over the unpaid
+ *   balance turns remainingPiastres negative (a credit owed to us by the supplier).
+ * Does not touch the daily cash drawer or supplier payment records.
+ */
+export async function saveSupplierReturn(input: SaveSupplierReturnInput): Promise<SaveSupplierReturnResult> {
+  if (!input.invoiceId) throw new Error("invoice_not_found");
+  if (!input.lines.length) throw new Error("empty_return");
+  const note = input.note?.trim();
+  if (note && note.length > 200) throw new Error("invalid_note");
+
+  return db.transaction(
+    "rw",
+    [db.supplierInvoices, db.supplierReturns, db.stockMoves, db.settings],
+    async () => {
+      const invoice = await db.supplierInvoices.get(input.invoiceId);
+      if (!invoice) throw new Error("invoice_not_found");
+
+      const requested = new Map<string, SupplierReturnLineInput>();
+      for (const line of input.lines) {
+        if (!line.productId) throw new Error("product_not_in_invoice");
+        if (!Number.isSafeInteger(line.unitCostPiastres) || line.unitCostPiastres < 0) throw new Error("invalid_cost");
+        if (!Number.isSafeInteger(line.qty) || line.qty < 1) throw new Error("invalid_qty");
+        const key = `${line.productId}::${line.unitCostPiastres}`;
+        const existing = requested.get(key);
+        requested.set(key, {
+          productId: line.productId,
+          unitCostPiastres: line.unitCostPiastres,
+          qty: (existing?.qty ?? 0) + line.qty,
+        });
+      }
+
+      const purchased = new Map<string, { qty: number; line: SupplierInvoiceLine }>();
+      for (const line of invoice.lines) {
+        const key = `${line.productId}::${line.unitCostPiastres}`;
+        const existing = purchased.get(key);
+        if (existing) existing.qty += line.qty;
+        else purchased.set(key, { qty: line.qty, line });
+      }
+
+      const invoiceReturns = await db.supplierReturns.where("invoiceId").equals(invoice.id).toArray();
+      const alreadyReturned = new Map<string, number>();
+      for (const record of invoiceReturns) {
+        for (const line of record.lines) {
+          const key = `${line.productId}::${line.unitCostPiastres}`;
+          alreadyReturned.set(key, (alreadyReturned.get(key) ?? 0) + line.qty);
+        }
+      }
+
+      const returnLines: SupplierInvoiceLine[] = [];
+      let totalPiastres = 0;
+      const qtyByProduct = new Map<string, number>();
+      for (const [key, line] of requested) {
+        const purchasedLine = purchased.get(key);
+        if (!purchasedLine) throw new Error("product_not_in_invoice");
+        if ((alreadyReturned.get(key) ?? 0) + line.qty > purchasedLine.qty) {
+          throw new Error("return_qty_exceeded");
+        }
+        const lineTotalPiastres = line.unitCostPiastres * line.qty;
+        if (!Number.isSafeInteger(lineTotalPiastres)) throw new Error("invalid_total");
+        totalPiastres += lineTotalPiastres;
+        if (!Number.isSafeInteger(totalPiastres)) throw new Error("invalid_total");
+        returnLines.push({
+          productId: line.productId,
+          name: purchasedLine.line.name,
+          barcode: purchasedLine.line.barcode,
+          qty: line.qty,
+          unitCostPiastres: line.unitCostPiastres,
+          lineTotalPiastres,
+        });
+        qtyByProduct.set(line.productId, (qtyByProduct.get(line.productId) ?? 0) + line.qty);
+      }
+      if (totalPiastres < 1) throw new Error("invalid_total");
+
+      const priorReturned = invoice.returnedPiastres ?? 0;
+      if (priorReturned + totalPiastres > invoice.totalPiastres) throw new Error("return_qty_exceeded");
+
+      for (const [productId, qty] of qtyByProduct) {
+        const moves = await db.stockMoves.where("productId").equals(productId).toArray();
+        if (stockOnHand(moves, productId) < qty) throw new Error("insufficient_stock");
+      }
+
+      const seqRow = await db.settings.get("supplierReturnSeq");
+      const number = (seqRow ? Number(seqRow.value) || 0 : 0) + 1;
+      const nowIso = new Date().toISOString();
+      const returnRecord: SupplierReturn = {
+        id: newId(),
+        number,
+        invoiceId: invoice.id,
+        ...(invoice.supplierId ? { supplierId: invoice.supplierId } : {}),
+        supplierName: invoice.supplierName,
+        lines: returnLines,
+        totalPiastres,
+        ...(note ? { note } : {}),
+        createdAtIso: nowIso,
+      };
+
+      const returnedPiastres = priorReturned + totalPiastres;
+      const updatedInvoice: SupplierInvoice = {
+        ...invoice,
+        returnedPiastres,
+        remainingPiastres: invoice.totalPiastres - invoice.paidPiastres - returnedPiastres,
+      };
+      await db.supplierReturns.put(returnRecord);
+      await db.supplierInvoices.put(updatedInvoice);
+
+      const moves: StockMove[] = returnLines.map((line) => ({
+        id: newId(),
+        productId: line.productId,
+        type: "adjust",
+        qty: -line.qty,
+        refSupplierInvoiceId: invoice.id,
+        refSupplierReturnId: returnRecord.id,
+        supplierName: invoice.supplierName,
+        note: `مرتجع فاتورة مورد رقم ${invoice.number}`,
+        createdAtIso: nowIso,
+      }));
+      await db.stockMoves.bulkPut(moves);
+      await db.settings.put({ key: "supplierReturnSeq", value: String(number) });
+
+      return { returnRecord, invoice: updatedInvoice };
+    },
   );
 }

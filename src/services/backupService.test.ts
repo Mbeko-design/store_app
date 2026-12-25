@@ -184,6 +184,66 @@ describe("backup validation", () => {
     await expect(db.supplierPayments.get(payment.id)).resolves.toEqual(payment);
   });
 
+  it("backs up and restores supplier returns and credit invoices", async () => {
+    const invoice = {
+      id: "supplier-invoice-returned",
+      number: 2,
+      supplierId: "supplier-roundtrip",
+      supplierName: "مورد الأجهزة",
+      lines: [{
+        productId: "product-1",
+        name: "منتج",
+        barcode: "123",
+        qty: 2,
+        unitCostPiastres: 10000,
+        lineTotalPiastres: 20000,
+      }],
+      totalPiastres: 20000,
+      returnedPiastres: 12000,
+      paidPiastres: 10000,
+      remainingPiastres: -2000,
+      createdAtIso: "2026-11-10T00:00:00.000Z",
+    };
+    const returnRecord = {
+      id: "supplier-return-roundtrip",
+      number: 1,
+      invoiceId: invoice.id,
+      supplierId: "supplier-roundtrip",
+      supplierName: "مورد الأجهزة",
+      lines: [{
+        productId: "product-1",
+        name: "منتج",
+        barcode: "123",
+        qty: 1,
+        unitCostPiastres: 12000,
+        lineTotalPiastres: 12000,
+      }],
+      totalPiastres: 12000,
+      note: "مرتجع",
+      createdAtIso: "2026-11-13T00:00:00.000Z",
+    };
+    const supplier = {
+      id: "supplier-roundtrip",
+      name: "مورد الأجهزة",
+      createdAtIso: "2026-11-10T00:00:00.000Z",
+    };
+    await db.suppliers.put(supplier);
+    await db.supplierInvoices.put(invoice);
+    await db.supplierReturns.put(returnRecord);
+
+    const backup = await createBackup();
+    expect(backup.data.supplierInvoices).toEqual(expect.arrayContaining([invoice]));
+    expect(backup.data.supplierReturns).toEqual(expect.arrayContaining([returnRecord]));
+    const parsed = parseBackup(JSON.stringify(backup));
+
+    await db.supplierInvoices.clear();
+    await db.supplierReturns.clear();
+    await restoreBackup(parsed);
+
+    await expect(db.supplierInvoices.get(invoice.id)).resolves.toEqual(invoice);
+    await expect(db.supplierReturns.get(returnRecord.id)).resolves.toEqual(returnRecord);
+  });
+
   it("backs up and restores coupon batches and accepts older backups without them", async () => {
     const coupons = [
       {

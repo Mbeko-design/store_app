@@ -6,11 +6,12 @@ import {
   supplierGroupStats,
   supplierInvoiceBelongsTo,
   supplierPaymentRecordsTotal,
+  supplierReturnableLines,
   UNASSIGNED_SUPPLIER_KEY,
 } from "./suppliers";
 import { supplierOutstanding } from "./sales";
 import type { StockRow } from "./stock";
-import type { Product, Supplier, SupplierInvoice, SupplierPayment } from "./types";
+import type { Product, Supplier, SupplierInvoice, SupplierPayment, SupplierReturn } from "./types";
 
 const supplierA: Supplier = {
   id: "supplier-a",
@@ -144,5 +145,46 @@ describe("supplier helpers", () => {
     expect(paymentsForSupplier(payments, supplierA.id).map((payment) => payment.id)).toEqual(["pay1", "pay3"]);
     expect(supplierPaymentRecordsTotal(paymentsForSupplier(payments, supplierA.id))).toBe(5_000);
     expect(supplierPaymentRecordsTotal(payments)).toBe(10_000);
+  });
+
+  it("computes returnable invoice lines after previous supplier returns", () => {
+    const source = invoice({
+      id: "inv-return",
+      lines: [
+        { productId: "p1", name: "منتج أ", barcode: "A", qty: 4, unitCostPiastres: 2_000, lineTotalPiastres: 8_000 },
+        { productId: "p2", name: "منتج ب", barcode: "B", qty: 2, unitCostPiastres: 1_000, lineTotalPiastres: 2_000 },
+      ],
+      totalPiastres: 10_000,
+      paidPiastres: 0,
+      remainingPiastres: 10_000,
+    });
+    const returns: SupplierReturn[] = [{
+      id: "sr1",
+      number: 1,
+      invoiceId: source.id,
+      supplierName: supplierA.name,
+      lines: [
+        { productId: "p1", name: "منتج أ", barcode: "A", qty: 1, unitCostPiastres: 2_000, lineTotalPiastres: 2_000 },
+        { productId: "p2", name: "منتج ب", barcode: "B", qty: 2, unitCostPiastres: 1_000, lineTotalPiastres: 2_000 },
+      ],
+      totalPiastres: 4_000,
+      createdAtIso: "2026-11-06T00:00:00.000Z",
+    }];
+
+    const returnable = supplierReturnableLines(source, returns);
+    expect(returnable).toHaveLength(1);
+    expect(returnable[0]).toMatchObject({
+      productId: "p1",
+      purchasedQty: 4,
+      returnedQty: 1,
+      returnableQty: 3,
+    });
+  });
+
+  it("allows a supplier credit (negative outstanding) after returns exceed unpaid balances", () => {
+    const invoiceWithCredit = invoice({ remainingPiastres: -4_000 });
+    const other = invoice({ id: "inv-other", remainingPiastres: 10_000 });
+    expect(supplierOutstanding([invoiceWithCredit])).toBe(-4_000);
+    expect(supplierOutstanding([invoiceWithCredit, other])).toBe(6_000);
   });
 });

@@ -159,6 +159,7 @@ export interface StockMove {
   refReceiptId?: string;
   refReturnId?: string;
   refSupplierInvoiceId?: string;
+  refSupplierReturnId?: string;
   supplierName?: string;
   note?: string;
   createdAtIso: string;
@@ -185,8 +186,27 @@ export interface SupplierInvoice {
   dueDateIso?: string;
   lines: SupplierInvoiceLine[];
   totalPiastres: number;
+  /** Cumulative value of goods returned to the supplier from this invoice. */
+  returnedPiastres?: number;
   paidPiastres: number;
+  /**
+   * total − returned − paid. Negative means the supplier owes us a credit
+   * (the returned value exceeded the unpaid balance).
+   */
   remainingPiastres: number;
+  createdAtIso: string;
+}
+
+/** Goods returned from a supplier invoice to the supplier (stock out, capital down, payable down). */
+export interface SupplierReturn {
+  id: string;
+  number: number;
+  invoiceId: string;
+  supplierId?: string;
+  supplierName: string;
+  lines: SupplierInvoiceLine[];
+  totalPiastres: number;
+  note?: string;
   createdAtIso: string;
 }
 

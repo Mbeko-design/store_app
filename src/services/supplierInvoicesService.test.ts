@@ -2,7 +2,8 @@ import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Product } from "../shop/types";
 import { db } from "./db";
-import { saveSupplierInvoice } from "./supplierInvoicesService";
+import { saveSupplierInvoice, saveSupplierReturn } from "./supplierInvoicesService";
+import { stockOnHand } from "../shop/stock";
 
 const existingProduct: Product = {
   id: "product-existing",
@@ -19,6 +20,7 @@ beforeEach(async () => {
     db.stockMoves.clear(),
     db.supplierInvoices.clear(),
     db.supplierPayments.clear(),
+    db.supplierReturns.clear(),
     db.suppliers.clear(),
     db.settings.clear(),
   ]);
@@ -178,5 +180,99 @@ describe("saveSupplierInvoice", () => {
 
     await expect(db.products.get(existingProduct.id)).resolves.toEqual(existingProduct);
     await expect(db.supplierInvoices.count()).resolves.toBe(0);
+  });
+});
+
+describe("saveSupplierReturn", () => {
+  it("returns qty to the supplier: stock down, capital down, payable down", async () => {
+    await db.products.put(existingProduct);
+    const invoice = await saveSupplierInvoice({
+      supplierName: "المورد",
+      lines: [{
+        productId: existingProduct.id,
+        qty: 3,
+        unitCostPiastres: 7_500,
+      }],
+      paidPiastres: 5_000,
+    });
+
+    const result = await saveSupplierReturn({
+      invoiceId: invoice.id,
+      lines: [{ productId: existingProduct.id, unitCostPiastres: 7_500, qty: 1 }],
+      note: "بضاعة تالفة",
+    });
+
+    expect(result.returnRecord).toMatchObject({
+      number: 1,
+      invoiceId: invoice.id,
+      totalPiastres: 7_500,
+      note: "بضاعة تالفة",
+    });
+    expect(result.invoice).toMatchObject({
+      returnedPiastres: 7_500,
+      paidPiastres: 5_000,
+      remainingPiastres: 10_000,
+    });
+    const moves = await db.stockMoves.where("productId").equals(existingProduct.id).toArray();
+    expect(stockOnHand(moves, existingProduct.id)).toBe(2);
+    expect(moves).toContainEqual(expect.objectContaining({
+      type: "adjust",
+      qty: -1,
+      refSupplierReturnId: result.returnRecord.id,
+    }));
+    await expect(db.supplierReturns.count()).resolves.toBe(1);
+  });
+
+  it("turns the remaining balance into supplier credit when returns exceed what is unpaid", async () => {
+    await db.products.put(existingProduct);
+    const invoice = await saveSupplierInvoice({
+      supplierName: "المورد",
+      lines: [{ productId: existingProduct.id, qty: 2, unitCostPiastres: 7_000 }],
+      paidPiastres: 14_000,
+    });
+
+    const result = await saveSupplierReturn({
+      invoiceId: invoice.id,
+      lines: [{ productId: existingProduct.id, unitCostPiastres: 7_000, qty: 1 }],
+    });
+
+    expect(result.invoice.returnedPiastres).toBe(7_000);
+    expect(result.invoice.remainingPiastres).toBe(-7_000);
+  });
+
+  it("enforces cumulative returned quantities and available stock", async () => {
+    await db.products.put(existingProduct);
+    const invoice = await saveSupplierInvoice({
+      supplierName: "المورد",
+      lines: [{ productId: existingProduct.id, qty: 2, unitCostPiastres: 7_000 }],
+      paidPiastres: 0,
+    });
+
+    await expect(saveSupplierReturn({
+      invoiceId: invoice.id,
+      lines: [{ productId: existingProduct.id, unitCostPiastres: 7_000, qty: 3 }],
+    })).rejects.toThrow("return_qty_exceeded");
+
+    await saveSupplierReturn({
+      invoiceId: invoice.id,
+      lines: [{ productId: existingProduct.id, unitCostPiastres: 7_000, qty: 1 }],
+    });
+
+    await expect(saveSupplierReturn({
+      invoiceId: invoice.id,
+      lines: [{ productId: existingProduct.id, unitCostPiastres: 7_000, qty: 2 }],
+    })).rejects.toThrow("return_qty_exceeded");
+
+    await db.stockMoves.put({
+      id: "sale-move",
+      productId: existingProduct.id,
+      type: "sale",
+      qty: 1,
+      createdAtIso: new Date().toISOString(),
+    });
+    await expect(saveSupplierReturn({
+      invoiceId: invoice.id,
+      lines: [{ productId: existingProduct.id, unitCostPiastres: 7_000, qty: 1 }],
+    })).rejects.toThrow("insufficient_stock");
   });
 });

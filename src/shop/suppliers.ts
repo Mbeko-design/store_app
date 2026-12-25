@@ -1,5 +1,5 @@
 import type { StockRow } from "./stock";
-import type { Supplier, SupplierInvoice, SupplierPayment } from "./types";
+import type { Supplier, SupplierInvoice, SupplierPayment, SupplierReturn } from "./types";
 
 /** Route/group key for products that have no supplier. */
 export const UNASSIGNED_SUPPLIER_KEY = "unassigned";
@@ -30,6 +30,68 @@ export function paymentsForSupplier(payments: SupplierPayment[], supplierId: str
 /** Total actually-paid supplier amounts across the given payment records. */
 export function supplierPaymentRecordsTotal(payments: SupplierPayment[]): number {
   return payments.reduce((sum, payment) => sum + payment.amountPiastres, 0);
+}
+
+export function supplierReturnsForInvoice(returns: SupplierReturn[], invoiceId: string): SupplierReturn[] {
+  return returns.filter((record) => record.invoiceId === invoiceId);
+}
+
+export function supplierReturnsForSupplier(returns: SupplierReturn[], supplierId: string): SupplierReturn[] {
+  return returns.filter((record) => record.supplierId === supplierId);
+}
+
+export interface ReturnableSupplierLine {
+  key: string;
+  productId: string;
+  name: string;
+  barcode: string;
+  unitCostPiastres: number;
+  purchasedQty: number;
+  returnedQty: number;
+  returnableQty: number;
+}
+
+/**
+ * Invoice lines grouped by product + unit cost with previously returned qty
+ * subtracted; only lines with a positive remaining returnable quantity.
+ */
+export function supplierReturnableLines(
+  invoice: SupplierInvoice,
+  returns: SupplierReturn[],
+): ReturnableSupplierLine[] {
+  const invoiceReturns = supplierReturnsForInvoice(returns, invoice.id);
+  const groups = new Map<string, ReturnableSupplierLine>();
+  for (const line of invoice.lines) {
+    const key = `${line.productId}::${line.unitCostPiastres}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.purchasedQty += line.qty;
+    } else {
+      groups.set(key, {
+        key,
+        productId: line.productId,
+        name: line.name,
+        barcode: line.barcode,
+        unitCostPiastres: line.unitCostPiastres,
+        purchasedQty: line.qty,
+        returnedQty: 0,
+        returnableQty: 0,
+      });
+    }
+  }
+  for (const record of invoiceReturns) {
+    for (const line of record.lines) {
+      const key = `${line.productId}::${line.unitCostPiastres}`;
+      const group = groups.get(key);
+      if (group) group.returnedQty += line.qty;
+    }
+  }
+  return [...groups.values()]
+    .map((group) => ({
+      ...group,
+      returnableQty: Math.max(0, group.purchasedQty - group.returnedQty),
+    }))
+    .filter((group) => group.returnableQty > 0);
 }
 
 export interface SupplierStockGroup {
@@ -101,7 +163,7 @@ export function supplierGroupStats(
   }
 
   for (const invoice of invoices) {
-    if (invoice.remainingPiastres <= 0) continue;
+    if (invoice.remainingPiastres === 0) continue;
     const linked = invoice.supplierId ? supplierById.get(invoice.supplierId) : undefined;
     const fallback = !linked
       ? suppliers.find((supplier) => supplier.name === invoice.supplierName)

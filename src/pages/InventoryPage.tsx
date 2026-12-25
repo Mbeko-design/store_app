@@ -110,10 +110,10 @@ export function InventoryPage() {
         />
         <SummaryCard
           label="مستحق للموردين"
-          amount={formatEgp(outstanding)}
+          amount={outstanding < 0 ? `${formatEgp(Math.abs(outstanding))} لك` : formatEgp(outstanding)}
           tone={outstanding > 0 ? "neg" : "pos"}
           icon="user"
-          sub="المتبقي من فواتير الموردين الآجلة"
+          sub={outstanding < 0 ? "رصيد دائن من مرتجعات الموردين" : "المتبقي من فواتير الموردين الآجلة"}
         />
       </section>
 
@@ -270,7 +270,10 @@ export function InventoryPage() {
                     فاتورة #{invoice.number}{invoice.reference ? ` · ${invoice.reference}` : ""}
                     {invoice.dueDateIso ? ` · استحقاق ${formatDate(invoice.dueDateIso)}` : ""}
                   </p>
-                  <p className="mt-1 text-xs text-ink-3">{invoice.lines.length} منتجات · {invoice.lines.reduce((sum, line) => sum + line.qty, 0)} قطعة</p>
+                  <p className="mt-1 text-xs text-ink-3">
+                    {invoice.lines.length} منتجات · {invoice.lines.reduce((sum, line) => sum + line.qty, 0)} قطعة
+                    {(invoice.returnedPiastres ?? 0) > 0 ? ` · مرتجع ${formatEgp(invoice.returnedPiastres ?? 0)}` : ""}
+                  </p>
                 </div>
                 <div className="text-end">
                   <p className="text-xs text-ink-3">الإجمالي</p>
@@ -282,7 +285,11 @@ export function InventoryPage() {
                 </div>
                 <div className="text-end">
                   <p className="text-xs text-ink-3">المتبقي</p>
-                  <p className={`bidi font-extrabold ${invoice.remainingPiastres > 0 ? "text-neg" : "text-pos"}`}>{formatEgp(invoice.remainingPiastres)}</p>
+                  <p className={`bidi font-extrabold ${invoice.remainingPiastres > 0 ? "text-neg" : "text-pos"}`}>
+                    {invoice.remainingPiastres < 0
+                      ? `لك ${formatEgp(Math.abs(invoice.remainingPiastres))}`
+                      : formatEgp(invoice.remainingPiastres)}
+                  </p>
                 </div>
               </li>
             ))}

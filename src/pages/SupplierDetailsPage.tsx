@@ -11,6 +11,7 @@ import { ProductFormDialog } from "../components/ProductFormDialog";
 import { SupplierFormDialog } from "../components/SupplierFormDialog";
 import { SupplierInvoiceDialog } from "../components/SupplierInvoiceDialog";
 import { SupplierPaymentDialog } from "../components/SupplierPaymentDialog";
+import { SupplierReturnDialog } from "../components/SupplierReturnDialog";
 import { useLoading } from "../hooks/useData";
 import { useShopView } from "../hooks/useShop";
 import {
@@ -18,6 +19,7 @@ import {
   paymentsForSupplier,
   supplierOutstanding,
   supplierPaymentsTotal,
+  supplierReturnableLines,
   UNASSIGNED_SUPPLIER_KEY,
 } from "../shop";
 import type { Product, SupplierInvoice } from "../shop/types";
@@ -33,6 +35,7 @@ export function SupplierDetailsPage() {
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [editSupplierOpen, setEditSupplierOpen] = useState(false);
   const [paymentInvoice, setPaymentInvoice] = useState<SupplierInvoice | undefined>();
+  const [returnInvoice, setReturnInvoice] = useState<SupplierInvoice | undefined>();
   const [stockTarget, setStockTarget] = useState<{ product: Product; mode: "in" | "count" } | undefined>();
 
   if (loading) {
@@ -80,6 +83,15 @@ export function SupplierDetailsPage() {
   const activePaymentInvoice = paymentInvoice
     ? view.supplierInvoices.find((invoice) => invoice.id === paymentInvoice.id) ?? paymentInvoice
     : undefined;
+  const activeReturnInvoice = returnInvoice
+    ? view.supplierInvoices.find((invoice) => invoice.id === returnInvoice.id) ?? returnInvoice
+    : undefined;
+  const invoiceIds = new Set(invoices.map((invoice) => invoice.id));
+  const supplierReturns = view.supplierReturns.filter(
+    (record) =>
+      invoiceIds.has(record.invoiceId) ||
+      (supplier?.id !== undefined && record.supplierId === supplier.id),
+  );
 
   return (
     <div className="space-y-5">
@@ -156,10 +168,10 @@ export function SupplierDetailsPage() {
           <>
             <SummaryCard
               label="المستحق للمورد"
-              amount={formatEgp(outstanding)}
+              amount={outstanding < 0 ? `${formatEgp(Math.abs(outstanding))} لك` : formatEgp(outstanding)}
               tone={outstanding > 0 ? "neg" : "pos"}
               icon="wallet"
-              sub="المتبقي من الفواتير الآجلة"
+              sub={outstanding < 0 ? "رصيد دائن بعد المرتجعات" : "المتبقي من الفواتير الآجلة"}
             />
             <SummaryCard
               label="المدفوع للمورد"
@@ -249,6 +261,8 @@ export function SupplierDetailsPage() {
                 {invoices.map((invoice) => {
                   const overdue = invoice.remainingPiastres > 0 && invoice.dueDateIso !== undefined &&
                     Date.parse(invoice.dueDateIso) < Date.now();
+                  const returnedTotal = invoice.returnedPiastres ?? 0;
+                  const canReturn = supplierReturnableLines(invoice, view.supplierReturns).length > 0;
                   return (
                     <li key={invoice.id} className="rounded-lg border border-line bg-card p-4 shadow-card">
                       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -274,7 +288,11 @@ export function SupplierDetailsPage() {
                           ) : (
                             <p className="text-xs text-ink-3">بدون تاريخ استحقاق محدد</p>
                           )}
-                          {invoice.remainingPiastres > 0 ? (
+                          {invoice.remainingPiastres < 0 ? (
+                            <span className="mt-1 inline-block rounded-full bg-pos-bg px-3 py-1 text-xs font-bold text-pos">
+                              رصيد دائن لك
+                            </span>
+                          ) : invoice.remainingPiastres > 0 ? (
                             <span className="mt-1 inline-block rounded-full bg-neg-bg px-3 py-1 text-xs font-bold text-neg">
                               آجلة / غير مسددة بالكامل
                             </span>
@@ -286,7 +304,7 @@ export function SupplierDetailsPage() {
                         </div>
                       </div>
 
-                      <dl className="mt-3 grid grid-cols-3 gap-2 text-sm">
+                      <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-4">
                         <div className="rounded-md bg-page p-2.5">
                           <dt className="text-xs text-ink-3">الإجمالي</dt>
                           <dd className="bidi font-extrabold text-ink">{formatEgp(invoice.totalPiastres)}</dd>
@@ -296,24 +314,43 @@ export function SupplierDetailsPage() {
                           <dd className="bidi font-extrabold text-pos">{formatEgp(invoice.paidPiastres)}</dd>
                         </div>
                         <div className="rounded-md bg-page p-2.5">
+                          <dt className="text-xs text-ink-3">المرتجع</dt>
+                          <dd className="bidi font-extrabold text-ink-2">{formatEgp(returnedTotal)}</dd>
+                        </div>
+                        <div className="rounded-md bg-page p-2.5">
                           <dt className="text-xs text-ink-3">المتبقي</dt>
                           <dd className={`bidi font-extrabold ${invoice.remainingPiastres > 0 ? "text-neg" : "text-pos"}`}>
-                            {formatEgp(invoice.remainingPiastres)}
+                            {invoice.remainingPiastres < 0
+                              ? `لك ${formatEgp(Math.abs(invoice.remainingPiastres))}`
+                              : formatEgp(invoice.remainingPiastres)}
                           </dd>
                         </div>
                       </dl>
 
-                      {invoice.remainingPiastres > 0 && (
-                        <div className="mt-3 flex justify-end">
-                          <Button
-                            type="button"
-                            variant="primary"
-                            className="h-10"
-                            onClick={() => setPaymentInvoice(invoice)}
-                          >
-                            <Icon name="wallet" size={15} />
-                            سداد دفعة
-                          </Button>
+                      {(invoice.remainingPiastres > 0 || canReturn) && (
+                        <div className="mt-3 flex flex-wrap justify-end gap-2">
+                          {canReturn && (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              className="h-10"
+                              onClick={() => setReturnInvoice(invoice)}
+                            >
+                              <Icon name="restore" size={15} />
+                              مرتجع بضاعة
+                            </Button>
+                          )}
+                          {invoice.remainingPiastres > 0 && (
+                            <Button
+                              type="button"
+                              variant="primary"
+                              className="h-10"
+                              onClick={() => setPaymentInvoice(invoice)}
+                            >
+                              <Icon name="wallet" size={15} />
+                              سداد دفعة
+                            </Button>
+                          )}
                         </div>
                       )}
                     </li>
@@ -347,6 +384,41 @@ export function SupplierDetailsPage() {
                       {payment.note && <p className="mt-1 text-xs text-ink-2">{payment.note}</p>}
                     </div>
                     <p className="bidi shrink-0 font-extrabold text-neg">{formatEgp(payment.amountPiastres)}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* Supplier return history */}
+          <section aria-labelledby="supplier-returns-heading" className="space-y-3">
+            <h2 id="supplier-returns-heading" className="text-lg font-extrabold">
+              مرتجعات المورد <span className="text-sm font-bold text-ink-3">({supplierReturns.length})</span>
+            </h2>
+            {supplierReturns.length === 0 ? (
+              <p className="rounded-lg border border-line bg-card px-4 py-4 text-sm text-ink-3">
+                لا توجد مرتجعات مسجلة للمورد بعد.
+              </p>
+            ) : (
+              <ul className="divide-y divide-line rounded-lg border border-line bg-card" aria-label="سجل مرتجعات المورد">
+                {supplierReturns.map((record) => (
+                  <li key={record.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                    <div className="min-w-0">
+                      <p className="font-bold">
+                        مرتجع <span className="bidi">#{record.number}</span>
+                        {invoiceNumberById.get(record.invoiceId) !== undefined
+                          ? ` على فاتورة #${invoiceNumberById.get(record.invoiceId)}`
+                          : ""}
+                      </p>
+                      <p className="text-xs text-ink-3">
+                        {formatDateTime(record.createdAtIso)} · يُخصم من المخزون ورأس المال والمستحق للمورد
+                      </p>
+                      <p className="mt-1 line-clamp-2 text-xs text-ink-2">
+                        {record.lines.map((line) => `${line.name} ×${line.qty}`).join(" · ")}
+                      </p>
+                      {record.note && <p className="mt-1 text-xs text-ink-3">{record.note}</p>}
+                    </div>
+                    <p className="bidi shrink-0 font-extrabold text-pos">−{formatEgp(record.totalPiastres)}</p>
                   </li>
                 ))}
               </ul>
@@ -386,6 +458,13 @@ export function SupplierDetailsPage() {
             invoice={activePaymentInvoice}
             supplierName={supplier.name}
             onClose={() => setPaymentInvoice(undefined)}
+          />
+          <SupplierReturnDialog
+            open={Boolean(returnInvoice)}
+            invoice={activeReturnInvoice}
+            returns={view.supplierReturns}
+            supplierName={supplier.name}
+            onClose={() => setReturnInvoice(undefined)}
           />
         </>
       )}
