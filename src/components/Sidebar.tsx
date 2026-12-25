@@ -10,7 +10,7 @@ const SHOP_NAV: Array<{ to: string; label: string; icon: IconName; end?: boolean
   { to: "/shop/inventory", label: "المخزون", icon: "barcode" },
   { to: "/shop/suppliers", label: "الموردين", icon: "user" },
   { to: "/shop/sales", label: "المبيعات", icon: "table" },
-  { to: "/shop/cash", label: "إدارة كاش المحل", icon: "wallet" },
+  { to: "/shop/cash", label: "درج الكاش والرصيد", icon: "wallet" },
   { to: "/shop/expenses", label: "المصروفات الشخصية", icon: "wallet" },
   { to: "/shop/coupons", label: "كوبونات الخصم", icon: "barcode" },
   { to: "/shop/returns", label: "المرتجعات", icon: "receipt" },

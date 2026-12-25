@@ -547,7 +547,7 @@ export function PosPage() {
               ) : (
                 <p className="rounded-md border border-warn-line bg-warn-bg p-3 text-sm text-warn">
                   أضف رقمًا من نوع {PAYMENT_LABEL[method]} أولًا من{" "}
-                  <Link to="/shop/cash" className="font-bold underline">إدارة كاش المحل</Link>.
+                  <Link to="/shop/cash?tab=accounts" className="font-bold underline">أرقام المحل في درج الكاش والرصيد</Link>.
                 </p>
               )}
             </div>

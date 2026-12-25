@@ -8,6 +8,7 @@ import type {
   ShopFundContribution,
   ShopCashAccount,
   ShopCashMove,
+  ShopDrawerMove,
   StockMove,
   Supplier,
   SupplierInvoice,
@@ -40,6 +41,7 @@ export interface AppBackup {
     fundContributions: ShopFundContribution[];
     shopCashAccounts: ShopCashAccount[];
     shopCashMoves: ShopCashMove[];
+    shopDrawerMoves: ShopDrawerMove[];
     discountCoupons: DiscountCoupon[];
     suppliers: Supplier[];
     supplierPayments: SupplierPayment[];
@@ -244,6 +246,14 @@ function isShopCashMove(value: unknown): value is ShopCashMove {
     isString(value.createdAtIso);
 }
 
+function isShopDrawerMove(value: unknown): value is ShopDrawerMove {
+  return isRecord(value) && isString(value.id) &&
+    (value.direction === "in" || value.direction === "out") &&
+    isNonNegativeInteger(value.amountPiastres) && value.amountPiastres > 0 &&
+    (value.note === undefined || (isString(value.note) && value.note.length <= 200)) &&
+    isString(value.createdAtIso);
+}
+
 function isSupplier(value: unknown): value is Supplier {
   return isRecord(value) && isString(value.id) && isString(value.name) &&
     value.name.length > 0 && value.name.length <= 80 &&
@@ -295,9 +305,9 @@ function isArrayOf<T>(value: unknown, guard: (item: unknown) => item is T): valu
 }
 
 export async function createBackup(): Promise<AppBackup> {
-  const [accounts, operations, products, receipts, returns, stockMoves, shopAssets, supplierInvoices, shopExpenses, fundContributions, shopCashAccounts, shopCashMoves, discountCoupons, suppliers, supplierPayments, supplierReturns, settings, profile] = await db.transaction(
+  const [accounts, operations, products, receipts, returns, stockMoves, shopAssets, supplierInvoices, shopExpenses, fundContributions, shopCashAccounts, shopCashMoves, shopDrawerMoves, discountCoupons, suppliers, supplierPayments, supplierReturns, settings, profile] = await db.transaction(
     "r",
-    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.supplierInvoices, db.shopExpenses, db.fundContributions, db.shopCashAccounts, db.shopCashMoves, db.discountCoupons, db.suppliers, db.supplierPayments, db.supplierReturns, db.settings, db.profile],
+    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.supplierInvoices, db.shopExpenses, db.fundContributions, db.shopCashAccounts, db.shopCashMoves, db.shopDrawerMoves, db.discountCoupons, db.suppliers, db.supplierPayments, db.supplierReturns, db.settings, db.profile],
     () => Promise.all([
       db.accounts.toArray(),
       db.operations.toArray(),
@@ -311,6 +321,7 @@ export async function createBackup(): Promise<AppBackup> {
       db.fundContributions.toArray(),
       db.shopCashAccounts.toArray(),
       db.shopCashMoves.toArray(),
+      db.shopDrawerMoves.toArray(),
       db.discountCoupons.toArray(),
       db.suppliers.toArray(),
       db.supplierPayments.toArray(),
@@ -336,6 +347,7 @@ export async function createBackup(): Promise<AppBackup> {
       fundContributions,
       shopCashAccounts,
       shopCashMoves,
+      shopDrawerMoves,
       discountCoupons,
       suppliers,
       supplierPayments,
@@ -371,6 +383,7 @@ export function parseBackup(text: string): AppBackup {
       (data.fundContributions !== undefined && !isArrayOf(data.fundContributions, isFundContribution)) ||
       (data.shopCashAccounts !== undefined && !isArrayOf(data.shopCashAccounts, isShopCashAccount)) ||
       (data.shopCashMoves !== undefined && !isArrayOf(data.shopCashMoves, isShopCashMove)) ||
+      (data.shopDrawerMoves !== undefined && !isArrayOf(data.shopDrawerMoves, isShopDrawerMove)) ||
       (data.discountCoupons !== undefined && !isArrayOf(data.discountCoupons, isDiscountCoupon)) ||
       (data.suppliers !== undefined && !isArrayOf(data.suppliers, isSupplier)) ||
       (data.supplierPayments !== undefined && !isArrayOf(data.supplierPayments, isSupplierPayment)) ||
@@ -397,6 +410,7 @@ export function parseBackup(text: string): AppBackup {
       fundContributions: data.fundContributions ?? [],
       shopCashAccounts: data.shopCashAccounts ?? [],
       shopCashMoves: data.shopCashMoves ?? [],
+      shopDrawerMoves: data.shopDrawerMoves ?? [],
       discountCoupons: data.discountCoupons ?? [],
       suppliers: data.suppliers ?? [],
       supplierPayments: data.supplierPayments ?? [],
@@ -423,7 +437,7 @@ export async function downloadBackup(): Promise<void> {
 export async function restoreBackup(backup: AppBackup): Promise<void> {
   await db.transaction(
     "rw",
-    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.supplierInvoices, db.shopExpenses, db.fundContributions, db.shopCashAccounts, db.shopCashMoves, db.discountCoupons, db.suppliers, db.supplierPayments, db.supplierReturns, db.settings, db.profile],
+    [db.accounts, db.operations, db.products, db.receipts, db.returns, db.stockMoves, db.shopAssets, db.supplierInvoices, db.shopExpenses, db.fundContributions, db.shopCashAccounts, db.shopCashMoves, db.shopDrawerMoves, db.discountCoupons, db.suppliers, db.supplierPayments, db.supplierReturns, db.settings, db.profile],
     async () => {
       await Promise.all([
         db.accounts.clear(),
@@ -438,6 +452,7 @@ export async function restoreBackup(backup: AppBackup): Promise<void> {
         db.fundContributions.clear(),
         db.shopCashAccounts.clear(),
         db.shopCashMoves.clear(),
+        db.shopDrawerMoves.clear(),
         db.discountCoupons.clear(),
         db.suppliers.clear(),
         db.supplierPayments.clear(),
@@ -457,6 +472,7 @@ export async function restoreBackup(backup: AppBackup): Promise<void> {
       if (backup.data.fundContributions.length) await db.fundContributions.bulkAdd(backup.data.fundContributions);
       if (backup.data.shopCashAccounts.length) await db.shopCashAccounts.bulkAdd(backup.data.shopCashAccounts);
       if (backup.data.shopCashMoves.length) await db.shopCashMoves.bulkAdd(backup.data.shopCashMoves);
+      if (backup.data.shopDrawerMoves.length) await db.shopDrawerMoves.bulkAdd(backup.data.shopDrawerMoves);
       if (backup.data.discountCoupons.length) await db.discountCoupons.bulkAdd(backup.data.discountCoupons);
       if (backup.data.suppliers.length) await db.suppliers.bulkAdd(backup.data.suppliers);
       if (backup.data.supplierPayments.length) await db.supplierPayments.bulkAdd(backup.data.supplierPayments);

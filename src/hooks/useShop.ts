@@ -21,6 +21,7 @@ import {
   type ShopExpense,
   type ShopFundContribution,
   type ShopCashAccount,
+  type ShopDrawerMove,
   type SoldItem,
   type StockRow,
   type Supplier,
@@ -37,6 +38,7 @@ import { listSuppliers, listSupplierPayments } from "../services/suppliersServic
 import { listDiscountCoupons } from "../services/discountCouponsService";
 import { listFundContributions, listShopExpenses } from "../services/shopFinanceService";
 import { getShopCashOverview, listShopCashAccounts, type ShopCashOverview } from "../services/shopCashService";
+import { listShopDrawerMoves } from "../services/shopDrawerService";
 
 /**
  * Shop data hooks — glue between IndexedDB and the PURE shop module.
@@ -82,6 +84,10 @@ export function useDiscountCoupons(): DiscountCoupon[] | undefined {
 
 export function useShopCashAccounts(includeArchived = false): ShopCashAccount[] | undefined {
   return useLiveQuery(() => listShopCashAccounts(includeArchived), [includeArchived]);
+}
+
+export function useShopDrawerMoves(): ShopDrawerMove[] | undefined {
+  return useLiveQuery(() => listShopDrawerMoves(), []);
 }
 
 function localDateKey(date: Date): string {

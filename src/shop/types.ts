@@ -31,6 +31,20 @@ export interface ShopCashAccount {
 
 export type ShopCashMoveKind = "sale" | "return" | "withdraw" | "deposit";
 
+export type ShopDrawerDirection = "in" | "out";
+
+/**
+ * Manual movement on the standalone cash drawer (درج الكاش والرصيد).
+ * Independent from sales, returns, and support funds.
+ */
+export interface ShopDrawerMove {
+  id: string;
+  direction: ShopDrawerDirection;
+  amountPiastres: number;
+  note?: string;
+  createdAtIso: string;
+}
+
 /** Cashbox and wallet deltas are signed so every operation has one auditable balance effect. */
 export interface ShopCashMove {
   id: string;

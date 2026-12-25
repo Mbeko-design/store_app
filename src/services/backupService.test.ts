@@ -483,4 +483,31 @@ describe("backup validation", () => {
       { key: "shopCashOpeningDate", value: "2026-11-12" },
     ]));
   });
+
+  it("backs up and restores standalone drawer movements", async () => {
+    const moves = [
+      {
+        id: "drawer-in",
+        direction: "in" as const,
+        amountPiastres: 12_000,
+        note: "إيداع في الدرج",
+        createdAtIso: "2026-12-01T00:00:00.000Z",
+      },
+      {
+        id: "drawer-out",
+        direction: "out" as const,
+        amountPiastres: 4_500,
+        createdAtIso: "2026-12-02T00:00:00.000Z",
+      },
+    ];
+    await db.shopDrawerMoves.clear();
+    await db.shopDrawerMoves.bulkPut(moves);
+
+    const backup = parseBackup(JSON.stringify(await createBackup()));
+    expect(backup.data.shopDrawerMoves).toEqual(moves);
+
+    await db.shopDrawerMoves.clear();
+    await restoreBackup(backup);
+    await expect(db.shopDrawerMoves.toArray()).resolves.toEqual(moves);
+  });
 });

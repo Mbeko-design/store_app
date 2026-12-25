@@ -15,6 +15,7 @@ import type {
   DiscountCoupon,
   ShopCashAccount,
   ShopCashMove,
+  ShopDrawerMove,
 } from "../shop/types";
 import { newId } from "../utils/labels";
 
@@ -59,6 +60,7 @@ class CashyDB extends Dexie {
   discountCoupons!: Table<DiscountCoupon, string>;
   shopCashAccounts!: Table<ShopCashAccount, string>;
   shopCashMoves!: Table<ShopCashMove, string>;
+  shopDrawerMoves!: Table<ShopDrawerMove, string>;
   suppliers!: Table<Supplier, string>;
   supplierPayments!: Table<SupplierPayment, string>;
   supplierReturns!: Table<SupplierReturn, string>;
@@ -195,6 +197,10 @@ class CashyDB extends Dexie {
     // v12: supplier invoice returns (stock out, capital down, supplier payable down).
     this.version(12).stores({
       supplierReturns: "id, number, invoiceId, supplierId, createdAtIso",
+    });
+    // v13: standalone cash drawer movements (inflows/outflows), unrelated to sales/funds.
+    this.version(13).stores({
+      shopDrawerMoves: "id, direction, createdAtIso",
     });
   }
 }

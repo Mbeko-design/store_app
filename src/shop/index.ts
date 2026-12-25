@@ -11,4 +11,5 @@ export * from "./coupons";
 export * from "./cart";
 export * from "./capital";
 export * from "./cash";
+export * from "./drawer";
 export * from "./suppliers";
