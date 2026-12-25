@@ -1,5 +1,5 @@
-/** App lock passwords (no username — either password unlocks the app). */
-export const APP_PASSWORDS: readonly string[] = ["01013824824", "01009814370"];
+/** App lock password (no username). */
+export const APP_PASSWORD = "1012";
 
 export const UNLOCK_STORAGE_KEY = "basata-tech-unlocked";
 
@@ -16,7 +16,7 @@ export function normalizePasswordInput(raw: string): string {
 
 export function isValidAppPassword(raw: string): boolean {
   const normalized = normalizePasswordInput(raw);
-  return APP_PASSWORDS.includes(normalized);
+  return normalized === APP_PASSWORD;
 }
 
 /** POS and returns stay usable without unlocking the rest of the app. */

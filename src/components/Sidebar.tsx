@@ -4,9 +4,9 @@ import { useAuth } from "./AuthGate";
 
 /** Separate section: shop management (phone shop) — own group with a divider. */
 const SHOP_NAV: Array<{ to: string; label: string; icon: IconName; end?: boolean }> = [
+  { to: "/shop/pos", label: "نقطة البيع", icon: "receipt" },
   { to: "/shop", label: "لوحة المتجر", icon: "chart", end: true },
   { to: "/shop/products", label: "المنتجات", icon: "box" },
-  { to: "/shop/pos", label: "نقطة البيع", icon: "receipt" },
   { to: "/shop/inventory", label: "المخزون", icon: "barcode" },
   { to: "/shop/suppliers", label: "الموردين", icon: "user" },
   { to: "/shop/sales", label: "المبيعات", icon: "table" },
