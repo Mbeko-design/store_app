@@ -221,10 +221,23 @@ export interface ShopExpense {
   createdAtIso: string;
 }
 
+export type ShopFundKind = "general" | "maintenance";
+export type ShopFundDirection = "in" | "out";
+
+export const FUND_KIND_LABEL: Record<ShopFundKind, string> = {
+  general: "دعم الصندوق",
+  maintenance: "دعم الصيانة",
+};
+
+/** A movement on one of the shop support funds. Legacy records (no fund/direction) are general "in". */
 export interface ShopFundContribution {
   id: string;
   description: string;
   amountPiastres: number;
+  /** Which support fund: دعم الصندوق (general) or دعم الصيانة (maintenance). */
+  fund?: ShopFundKind;
+  /** "in" = paid into the fund (default); "out" = withdrawn from دعم الصيانة to buy products. */
+  direction?: ShopFundDirection;
   note?: string;
   createdAtIso: string;
 }

@@ -38,5 +38,45 @@ describe("shop finance records", () => {
       category: "shop",
       amountPiastres: 0,
     })).rejects.toThrow("invalid_amount");
+    await expect(saveFundContribution({
+      description: "دعم",
+      amountPiastres: 0,
+    })).rejects.toThrow("invalid_amount");
+  });
+
+  it("records maintenance support deposits and withdrawals within the available balance", async () => {
+    const deposit = await saveFundContribution({
+      description: "دعم الصيانة للصندوق",
+      amountPiastres: 8_000,
+      fund: "maintenance",
+      direction: "in",
+    });
+    const withdrawal = await saveFundContribution({
+      description: "شراء منتجات",
+      amountPiastres: 3_000,
+      fund: "maintenance",
+      direction: "out",
+    });
+
+    expect(deposit).toMatchObject({ fund: "maintenance", direction: "in", amountPiastres: 8_000 });
+    expect(withdrawal).toMatchObject({ fund: "maintenance", direction: "out", amountPiastres: 3_000 });
+    await expect(listFundContributions()).resolves.toEqual([
+      expect.objectContaining({ id: withdrawal.id }),
+      expect.objectContaining({ id: deposit.id }),
+    ]);
+
+    await expect(saveFundContribution({
+      description: "سحب أكبر من الرصيد",
+      amountPiastres: 6_000,
+      fund: "maintenance",
+      direction: "out",
+    })).rejects.toThrow("insufficient_fund");
+
+    await expect(saveFundContribution({
+      description: "سحب من دعم الصندوق",
+      amountPiastres: 1_000,
+      fund: "general",
+      direction: "out",
+    })).rejects.toThrow("withdraw_not_supported");
   });
 });

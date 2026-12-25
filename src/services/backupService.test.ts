@@ -153,6 +153,40 @@ describe("backup validation", () => {
     await expect(db.fundContributions.toArray()).resolves.toEqual([contribution]);
   });
 
+  it("backs up and restores maintenance fund movements", async () => {
+    const records = [
+      {
+        id: "maintenance-in",
+        description: "دعم الصيانة للصندوق",
+        amountPiastres: 9000,
+        fund: "maintenance" as const,
+        direction: "in" as const,
+        createdAtIso: "2026-11-10T00:00:00.000Z",
+      },
+      {
+        id: "maintenance-out",
+        description: "شراء منتجات",
+        amountPiastres: 4000,
+        fund: "maintenance" as const,
+        direction: "out" as const,
+        note: "بضاعة جديدة",
+        createdAtIso: "2026-11-11T00:00:00.000Z",
+      },
+    ];
+    await db.fundContributions.bulkPut(records);
+
+    const backup = await createBackup();
+    expect(backup.data.fundContributions).toEqual(expect.arrayContaining(records));
+    const parsed = parseBackup(JSON.stringify(backup));
+
+    await db.fundContributions.clear();
+    await restoreBackup(parsed);
+
+    await expect(db.fundContributions.toArray()).resolves.toEqual(
+      expect.arrayContaining(records),
+    );
+  });
+
   it("backs up and restores suppliers and supplier payments", async () => {
     const supplier = {
       id: "supplier-roundtrip",

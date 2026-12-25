@@ -215,6 +215,9 @@ function isFundContribution(value: unknown): value is ShopFundContribution {
   return isRecord(value) && isString(value.id) &&
     isString(value.description) && value.description.length > 0 && value.description.length <= 80 &&
     isNonNegativeInteger(value.amountPiastres) && value.amountPiastres > 0 &&
+    (value.fund === undefined || value.fund === "general" || value.fund === "maintenance") &&
+    (value.direction === undefined || value.direction === "in" || value.direction === "out") &&
+    (value.direction !== "out" || value.fund === "maintenance") &&
     (value.note === undefined || (isString(value.note) && value.note.length <= 200)) &&
     isString(value.createdAtIso);
 }

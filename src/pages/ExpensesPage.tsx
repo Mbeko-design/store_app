@@ -9,13 +9,16 @@ import { useToast } from "../components/Toast";
 import { useLoading } from "../hooks/useData";
 import { useShopView } from "../hooks/useShop";
 import {
-  fundContributionsTotal,
+  FUND_KIND_LABEL,
+  fundBalances,
+  fundKindOf,
   profitAfterExpensesAndFund,
   salesProfit,
   shopExpensesByCategory,
   shopExpensesTotal,
   todayRange,
   type ShopExpenseCategory,
+  type ShopFundKind,
 } from "../shop";
 import { localMonthRange } from "../utils/dates";
 import { formatDateTime, formatEgp } from "../utils/format";
@@ -34,6 +37,17 @@ const CATEGORY_LABELS: Record<ShopExpenseCategory, string> = {
   fouad: "فؤاد",
   saad: "سعد",
   shop: "المحل",
+};
+
+const FUND_DEFAULT_DESCRIPTION: Record<ShopFundKind, Record<"in" | "out", string>> = {
+  general: {
+    in: "دعم صندوق التوريد",
+    out: "دعم صندوق التوريد",
+  },
+  maintenance: {
+    in: "دعم الصيانة للصندوق",
+    out: "سحب من دعم الصيانة لشراء منتجات",
+  },
 };
 
 function recordsInPeriod<T extends { createdAtIso: string }>(records: T[], period: Period): T[] {
@@ -59,7 +73,9 @@ export function ExpensesPage() {
   const [expenseError, setExpenseError] = useState("");
   const [savingExpense, setSavingExpense] = useState(false);
 
-  const [fundDescription, setFundDescription] = useState("دعم صندوق التوريد");
+  const [fundKind, setFundKind] = useState<ShopFundKind>("general");
+  const [fundDirection, setFundDirection] = useState<"in" | "out">("in");
+  const [fundDescription, setFundDescription] = useState(FUND_DEFAULT_DESCRIPTION.general.in);
   const [fundAmount, setFundAmount] = useState("");
   const [fundNote, setFundNote] = useState("");
   const [fundError, setFundError] = useState("");
@@ -89,8 +105,24 @@ export function ExpensesPage() {
   );
   const grossProfit = salesProfit(periodReceipts, view?.products ?? [], periodReturns).profitPiastres;
   const expenseTotal = shopExpensesTotal(expenses);
-  const fundTotal = fundContributionsTotal(contributions);
   const netProfit = profitAfterExpensesAndFund(grossProfit, expenses, contributions);
+  const periodFundBalances = fundBalances(contributions);
+  const allFundBalances = fundBalances(view?.fundContributions ?? []);
+  const generalContributions = contributions.filter((record) => fundKindOf(record) === "general");
+  const maintenanceContributions = contributions.filter((record) => fundKindOf(record) === "maintenance");
+  const isFundWithdraw = fundKind === "maintenance" && fundDirection === "out";
+  const selectFundKind = (kind: ShopFundKind) => {
+    const direction = kind === "maintenance" ? fundDirection : "in";
+    setFundKind(kind);
+    setFundDirection(direction);
+    setFundDescription(FUND_DEFAULT_DESCRIPTION[kind][direction]);
+    setFundError("");
+  };
+  const selectFundDirection = (direction: "in" | "out") => {
+    setFundDirection(direction);
+    setFundDescription(FUND_DEFAULT_DESCRIPTION.maintenance[direction]);
+    setFundError("");
+  };
 
   const submitExpense = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -130,22 +162,43 @@ export function ExpensesPage() {
       setFundError(parsedAmount.ok ? "أدخل مبلغًا أكبر من صفر" : parsedAmount.error);
       return;
     }
+    if (isFundWithdraw && parsedAmount.piastres > allFundBalances.maintenanceBalancePiastres) {
+      setFundError(
+        `المبلغ أكبر من رصيد دعم الصيانة المتاح (${formatEgp(allFundBalances.maintenanceBalancePiastres)})`,
+      );
+      return;
+    }
 
     setSavingFund(true);
     try {
       await saveFundContribution({
         description: fundDescription,
         amountPiastres: parsedAmount.piastres,
+        fund: fundKind,
+        direction: isFundWithdraw ? "out" : "in",
         note: fundNote,
       });
-      toast.success("تم تسجيل دعم الصندوق وإضافته إلى الربح");
-      setFundDescription("دعم صندوق التوريد");
+      if (isFundWithdraw) {
+        toast.success("تم تسجيل السحب من دعم الصيانة لشراء المنتجات");
+      } else if (fundKind === "maintenance") {
+        toast.success("تم تسجيل دعم الصيانة للصندوق");
+      } else {
+        toast.success("تم تسجيل دعم الصندوق وإضافته إلى الربح");
+      }
+      setFundDescription(FUND_DEFAULT_DESCRIPTION[fundKind][isFundWithdraw ? "out" : "in"]);
       setFundAmount("");
       setFundNote("");
       setFundError("");
     } catch (error) {
       console.error("fund contribution save failed:", error);
-      toast.error("تعذر تسجيل دعم الصندوق. تأكد من صحة البيانات.");
+      const code = error instanceof Error ? error.message : "";
+      if (code === "insufficient_fund") {
+        const message = `المبلغ أكبر من رصيد دعم الصيانة المتاح (${formatEgp(allFundBalances.maintenanceBalancePiastres)})`;
+        setFundError(message);
+        toast.error(message);
+      } else {
+        toast.error("تعذر تسجيل حركة الصندوق. تأكد من صحة البيانات.");
+      }
     } finally {
       setSavingFund(false);
     }
@@ -169,7 +222,7 @@ export function ExpensesPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-extrabold">مصروفات فؤاد وسعد والمحل</h2>
-          <p className="mt-1 text-sm text-ink-3">تُخصم المصروفات ويُضاف دعم الصندوق إلى الربح، وقد يكون الناتج بالسالب.</p>
+          <p className="mt-1 text-sm text-ink-3">تُخصم المصروفات، ويُضاف دعم الصندوق وصافي دعم الصيانة إلى الربح، وقد يكون الناتج بالسالب.</p>
         </div>
         <div role="group" aria-label="فترة المصروفات" className="flex rounded-md border border-line bg-card p-1">
           {PERIODS.map((item) => (
@@ -186,11 +239,24 @@ export function ExpensesPage() {
         </div>
       </div>
 
-      <section aria-label="ملخص المصروفات والربح" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section aria-label="ملخص المصروفات والربح" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <SummaryCard label="الربح الإجمالي" amount={formatEgp(grossProfit)} tone={grossProfit < 0 ? "neg" : "cash"} icon="chart" sub="من المبيعات بعد تكلفة البضاعة المباعة" />
         <SummaryCard label="إجمالي المصروفات" amount={formatEgp(expenseTotal)} tone="neg" icon="wallet" sub={`فؤاد ${formatEgp(categoryTotals.fouad)} · سعد ${formatEgp(categoryTotals.saad)} · المحل ${formatEgp(categoryTotals.shop)}`} />
-        <SummaryCard label="دعم الصندوق" amount={formatEgp(fundTotal)} tone="pos" icon="plus" sub="يُضاف إلى رقم الربح حسب اختيارك" />
-        <SummaryCard label="الربح بعد المصروفات والدعم" amount={formatEgp(netProfit)} tone={netProfit < 0 ? "neg" : "cash"} icon="wallet" sub="الربح الإجمالي − المصروفات + دعم الصندوق" />
+        <SummaryCard
+          label={FUND_KIND_LABEL.general}
+          amount={formatEgp(periodFundBalances.generalBalancePiastres)}
+          tone="pos"
+          icon="plus"
+          sub={`يُضاف إلى الربح · الرصيد ${formatEgp(allFundBalances.generalBalancePiastres)}`}
+        />
+        <SummaryCard
+          label={FUND_KIND_LABEL.maintenance}
+          amount={formatEgp(periodFundBalances.maintenanceBalancePiastres)}
+          tone={periodFundBalances.maintenanceBalancePiastres < 0 ? "neg" : "pos"}
+          icon="wallet"
+          sub={`إيداع ${formatEgp(periodFundBalances.maintenanceInPiastres)} · سحب ${formatEgp(periodFundBalances.maintenanceOutPiastres)} · الرصيد ${formatEgp(allFundBalances.maintenanceBalancePiastres)}`}
+        />
+        <SummaryCard label="الربح بعد المصروفات والدعم" amount={formatEgp(netProfit)} tone={netProfit < 0 ? "neg" : "cash"} icon="wallet" sub="الربح الإجمالي − المصروفات + دعم الصندوق + صافي دعم الصيانة" />
       </section>
 
       <div className="grid gap-5 xl:grid-cols-2">
@@ -232,20 +298,69 @@ export function ExpensesPage() {
 
         <form onSubmit={submitFund} noValidate className="space-y-4 rounded-lg border border-line bg-card p-4 shadow-card">
           <h3 className="flex items-center gap-2 font-extrabold">
-            <Icon name="plus" size={18} />
-            إضافة دعم للصندوق
+            <Icon name={isFundWithdraw ? "wallet" : "plus"} size={18} />
+            {isFundWithdraw ? "سحب من دعم الصيانة" : "إضافة دعم للصندوق"}
           </h3>
-          <Field label="بيان الدعم" htmlFor="fund-description" required>
+          <div>
+            <p className="mb-1.5 text-sm font-bold">الصندوق</p>
+            <div role="group" aria-label="اختيار الصندوق" className="flex rounded-md border border-line bg-page p-1">
+              {(["general", "maintenance"] as const).map((kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  aria-pressed={fundKind === kind}
+                  onClick={() => selectFundKind(kind)}
+                  className={`h-9 flex-1 rounded-md px-3 text-sm font-bold transition-colors ${
+                    fundKind === kind ? "bg-brand text-white" : "text-ink-2 hover:bg-card"
+                  }`}
+                >
+                  {FUND_KIND_LABEL[kind]}
+                </button>
+              ))}
+            </div>
+          </div>
+          {fundKind === "maintenance" && (
+            <div>
+              <p className="mb-1.5 text-sm font-bold">نوع الحركة</p>
+              <div role="group" aria-label="نوع حركة دعم الصيانة" className="flex rounded-md border border-line bg-page p-1">
+                <button
+                  type="button"
+                  aria-pressed={fundDirection === "in"}
+                  onClick={() => selectFundDirection("in")}
+                  className={`h-9 flex-1 rounded-md px-3 text-sm font-bold transition-colors ${
+                    fundDirection === "in" ? "bg-brand text-white" : "text-ink-2 hover:bg-card"
+                  }`}
+                >
+                  دفع للصندوق
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={fundDirection === "out"}
+                  onClick={() => selectFundDirection("out")}
+                  className={`h-9 flex-1 rounded-md px-3 text-sm font-bold transition-colors ${
+                    fundDirection === "out" ? "bg-brand text-white" : "text-ink-2 hover:bg-card"
+                  }`}
+                >
+                  سحب لشراء منتجات
+                </button>
+              </div>
+              <p className="mt-2 text-xs font-semibold text-ink-3">
+                رصيد دعم الصيانة المتاح:{" "}
+                <span className="bidi font-extrabold text-ink-2">{formatEgp(allFundBalances.maintenanceBalancePiastres)}</span>
+              </p>
+            </div>
+          )}
+          <Field label={isFundWithdraw ? "بيان السحب" : "بيان الدعم"} htmlFor="fund-description" required>
             <input id="fund-description" value={fundDescription} maxLength={80} onChange={(event) => { setFundDescription(event.target.value); setFundError(""); }} className={inputCls} />
           </Field>
           <Field label="المبلغ بالجنيه" htmlFor="fund-amount" error={fundError} required>
             <input id="fund-amount" type="text" inputMode="decimal" value={fundAmount} onChange={(event) => { setFundAmount(event.target.value); setFundError(""); }} className={inputCls} />
           </Field>
           <Field label="ملاحظة (اختياري)" htmlFor="fund-note">
-            <input id="fund-note" value={fundNote} maxLength={200} onChange={(event) => setFundNote(event.target.value)} className={inputCls} />
+            <input id="fund-note" value={fundNote} maxLength={200} onChange={(event) => { setFundNote(event.target.value); setFundError(""); }} className={inputCls} />
           </Field>
-          <Button type="submit" variant="secondary" loading={savingFund}>
-            إضافة للصندوق
+          <Button type="submit" variant={isFundWithdraw ? "primary" : "secondary"} loading={savingFund}>
+            {isFundWithdraw ? "تسجيل السحب" : "إضافة للصندوق"}
           </Button>
         </form>
       </div>
@@ -280,11 +395,11 @@ export function ExpensesPage() {
 
       <section aria-labelledby="fund-contributions-heading" className="space-y-3">
         <h3 id="fund-contributions-heading" className="text-lg font-extrabold">سجل دعم الصندوق</h3>
-        {contributions.length === 0 ? (
+        {generalContributions.length === 0 ? (
           <p className="rounded-lg border border-line bg-card p-4 text-sm text-ink-3">لا توجد إضافات للصندوق في هذه الفترة.</p>
         ) : (
           <ul className="divide-y divide-line rounded-lg border border-line bg-card">
-            {contributions.map((contribution) => (
+            {generalContributions.map((contribution) => (
               <li key={contribution.id} className="flex items-center gap-3 p-4">
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-bold">{contribution.description}</p>
@@ -293,6 +408,35 @@ export function ExpensesPage() {
                 <span className="bidi shrink-0 font-extrabold text-pos">+{formatEgp(contribution.amountPiastres)}</span>
               </li>
             ))}
+          </ul>
+        )}
+      </section>
+
+      <section aria-labelledby="maintenance-contributions-heading" className="space-y-3">
+        <h3 id="maintenance-contributions-heading" className="text-lg font-extrabold">سجل دعم الصيانة</h3>
+        {maintenanceContributions.length === 0 ? (
+          <p className="rounded-lg border border-line bg-card p-4 text-sm text-ink-3">لا توجد حركات على دعم الصيانة في هذه الفترة.</p>
+        ) : (
+          <ul className="divide-y divide-line rounded-lg border border-line bg-card">
+            {maintenanceContributions.map((contribution) => {
+              const isWithdraw = contribution.direction === "out";
+              return (
+                <li key={contribution.id} className="flex items-center gap-3 p-4">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-bold">
+                      {contribution.description}
+                      <span className={`mr-1 text-xs font-bold ${isWithdraw ? "text-neg" : "text-pos"}`}>
+                        · {isWithdraw ? "سحب لشراء منتجات" : "دفع للصندوق"}
+                      </span>
+                    </p>
+                    <p className="text-xs text-ink-3">{formatDateTime(contribution.createdAtIso)}{contribution.note ? ` · ${contribution.note}` : ""}</p>
+                  </div>
+                  <span className={`bidi shrink-0 font-extrabold ${isWithdraw ? "text-neg" : "text-pos"}`}>
+                    {isWithdraw ? "−" : "+"}{formatEgp(contribution.amountPiastres)}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

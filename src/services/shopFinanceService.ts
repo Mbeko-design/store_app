@@ -1,4 +1,11 @@
-import type { ShopExpense, ShopExpenseCategory, ShopFundContribution } from "../shop/types";
+import type {
+  ShopExpense,
+  ShopExpenseCategory,
+  ShopFundContribution,
+  ShopFundDirection,
+  ShopFundKind,
+} from "../shop/types";
+import { fundBalances } from "../shop/expenses";
 import { newId } from "../utils/labels";
 import { db } from "./db";
 
@@ -12,6 +19,8 @@ export interface SaveShopExpenseInput {
 export interface SaveFundContributionInput {
   description: string;
   amountPiastres: number;
+  fund?: ShopFundKind;
+  direction?: ShopFundDirection;
   note?: string;
 }
 
@@ -52,15 +61,30 @@ export async function saveFundContribution(input: SaveFundContributionInput): Pr
   const description = normalizedText(input.description, 80);
   validateAmount(input.amountPiastres);
   const note = normalizedNote(input.note);
-  const contribution: ShopFundContribution = {
-    id: newId(),
-    description,
-    amountPiastres: input.amountPiastres,
-    ...(note ? { note } : {}),
-    createdAtIso: new Date().toISOString(),
-  };
-  await db.fundContributions.add(contribution);
-  return contribution;
+  const fund: ShopFundKind = input.fund ?? "general";
+  const direction: ShopFundDirection = input.direction ?? "in";
+  if (fund !== "general" && fund !== "maintenance") throw new Error("invalid_fund");
+  if (direction !== "in" && direction !== "out") throw new Error("invalid_direction");
+  if (fund === "general" && direction === "out") throw new Error("withdraw_not_supported");
+
+  return db.transaction("rw", db.fundContributions, async () => {
+    if (direction === "out") {
+      const existing = await db.fundContributions.toArray();
+      const balance = fundBalances(existing).maintenanceBalancePiastres;
+      if (input.amountPiastres > balance) throw new Error("insufficient_fund");
+    }
+    const contribution: ShopFundContribution = {
+      id: newId(),
+      description,
+      amountPiastres: input.amountPiastres,
+      fund,
+      direction,
+      ...(note ? { note } : {}),
+      createdAtIso: new Date().toISOString(),
+    };
+    await db.fundContributions.add(contribution);
+    return contribution;
+  });
 }
 
 export async function listShopExpenses(): Promise<ShopExpense[]> {

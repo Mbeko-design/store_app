@@ -253,11 +253,11 @@ export function SalesPage() {
           sub="تُخصم من الدرج اليومي فقط ولا تُخصم من إجمالي المبيعات"
         />
         <SummaryCard
-          label="الربح بعد المصروفات ودعم الصندوق"
+          label="الربح بعد المصروفات ودعم الصناديق"
           amount={formatEgp(netProfitAfterExpenses)}
           tone={netProfitAfterExpenses < 0 ? "neg" : "cash"}
           icon="wallet"
-          sub={`كل طرق الدفع · مصروفات ${formatEgp(shopExpensesTotal(periodExpenses))} · دعم ${formatEgp(fundContributionsTotal(periodFundContributions))}`}
+          sub={`كل طرق الدفع · مصروفات ${formatEgp(shopExpensesTotal(periodExpenses))} · صافي الدعم ${formatEgp(fundContributionsTotal(periodFundContributions))}`}
         />
       </section>
 

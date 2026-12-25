@@ -18,6 +18,7 @@ import {
   returnsTotal,
   salesProfit,
   supplierPaymentsTotal,
+  fundBalances,
   fundContributionsTotal,
   profitAfterExpensesAndFund,
   shopExpensesByCategory,
@@ -449,6 +450,39 @@ describe("personal expenses and fund support", () => {
     expect(shopExpensesByCategory(expenses)).toEqual({ fouad: 20_000, saad: 30_000, shop: 40_000 });
     expect(fundContributionsTotal(contributions)).toBe(10_000);
     expect(profitAfterExpensesAndFund(50_000, expenses, contributions)).toBe(-30_000);
+  });
+
+  it("tracks maintenance support deposits and withdrawals for product purchases", () => {
+    const records: ShopFundContribution[] = [
+      { id: "f1", description: "دعم الصندوق", amountPiastres: 10_000, createdAtIso: "2026-10-02T12:00:00.000Z" },
+      {
+        id: "m1",
+        description: "دعم الصيانة",
+        amountPiastres: 50_000,
+        fund: "maintenance",
+        direction: "in",
+        createdAtIso: "2026-10-02T12:00:00.000Z",
+      },
+      {
+        id: "m2",
+        description: "شراء منتجات",
+        amountPiastres: 30_000,
+        fund: "maintenance",
+        direction: "out",
+        createdAtIso: "2026-10-03T12:00:00.000Z",
+      },
+    ];
+
+    expect(fundBalances(records)).toEqual({
+      generalInPiastres: 10_000,
+      maintenanceInPiastres: 50_000,
+      maintenanceOutPiastres: 30_000,
+      generalBalancePiastres: 10_000,
+      maintenanceBalancePiastres: 20_000,
+      totalBalancePiastres: 30_000,
+    });
+    expect(fundContributionsTotal(records)).toBe(30_000);
+    expect(profitAfterExpensesAndFund(50_000, [], records)).toBe(80_000);
   });
 });
 
