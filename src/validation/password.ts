@@ -1,7 +1,5 @@
 /** App lock password (no username). */
-export const APP_PASSWORD = "1012";
-
-export const UNLOCK_STORAGE_KEY = "basata-tech-unlocked";
+export const APP_PASSWORD = "1210";
 
 const ARABIC_INDIC = /[٠-٩]/g;
 const EXT_ARABIC_INDIC = /[۰-۹]/g;

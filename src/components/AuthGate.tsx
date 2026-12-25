@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
-import { isUnlockedRoute, isValidAppPassword, UNLOCK_STORAGE_KEY } from "../validation/password";
+import { isUnlockedRoute, isValidAppPassword } from "../validation/password";
 import { Button } from "./Button";
 import { Field, inputCls } from "./Field";
 import { Icon } from "./Icon";
@@ -19,34 +19,18 @@ export function useAuth(): AuthContextValue {
   return context;
 }
 
-function readUnlocked(): boolean {
-  try {
-    return window.sessionStorage.getItem(UNLOCK_STORAGE_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [unlocked, setUnlocked] = useState(readUnlocked);
+  // Unlock lives only in memory: every tab/page load needs the password once,
+  // and navigating inside the open app keeps it unlocked.
+  const [unlocked, setUnlocked] = useState(false);
 
   const unlock = useCallback((rawPassword: string): boolean => {
     if (!isValidAppPassword(rawPassword)) return false;
-    try {
-      window.sessionStorage.setItem(UNLOCK_STORAGE_KEY, "1");
-    } catch {
-      // session storage unavailable → still unlock for this render session
-    }
     setUnlocked(true);
     return true;
   }, []);
 
   const lock = useCallback(() => {
-    try {
-      window.sessionStorage.removeItem(UNLOCK_STORAGE_KEY);
-    } catch {
-      // ignore
-    }
     setUnlocked(false);
   }, []);
 
